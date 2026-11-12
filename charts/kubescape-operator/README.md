@@ -45,7 +45,7 @@ Setting `capabilities.kubescapeOffline: enable` forces
 that name in `operator.env`. This suppresses the Operator's daily report to
 `version-check.ks-services.co`. Operator v0.2.181 includes
 [kubescape/operator#421](https://github.com/kubescape/operator/pull/421);
-the chart defaults to the newer compatible v0.2.188 release. If overriding the
+operator v0.2.188 also contains the fix. If overriding the
 image, use v0.2.181 or a later release containing that fix. Older images do not
 honor this setting for daily reports.
 
