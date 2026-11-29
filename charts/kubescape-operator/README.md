@@ -56,6 +56,70 @@ explicitly online, set `KS_SKIP_UPDATE_CHECK=true` through `operator.env`.
 See the [published-image validation](../../docs/features/operator-daily-reports-validation.md)
 for a reproducible check of offline suppression and online reporting.
 
+## SBOM export to Dependency-Track
+
+With `capabilities.sbomExport: enable`, the Operator sends the SBOM of every
+running image, as node-agent generated it (`capabilities.nodeSbomGeneration`),
+to [Dependency-Track](https://dependencytrack.org): one project per image and
+namespace, under collection projects for the cluster and each namespace. It
+needs neither kubevuln nor registry access. Create a Secret with the API key in
+`ksNamespace` first; the chart only mounts it:
+
+```sh
+kubectl -n kubescape create secret generic dependency-track --from-literal=apiKey=<API key>
+helm upgrade --install kubescape kubescape/kubescape-operator -n kubescape \
+  --set capabilities.sbomExport=enable \
+  --set sbomExport.dependencyTrack.url=https://dtrack.example.com \
+  --set sbomExport.dependencyTrack.apiKeySecret.name=dependency-track
+```
+
+By default each image goes to `<cluster>/<namespace>/<repository>:<tag>`. The layout is
+configurable in `sbomExport.dependencyTrack`, and a namespace can send its images under
+projects that already exist with annotations, for example:
+
+```yaml
+metadata:
+  annotations:
+    kubescape.io/dtrack-parent: "Payments Team:current"   # name:version or a project UUID
+    kubescape.io/dtrack-parent-create: "false"            # it exists; never create or change it
+    kubescape.io/dtrack-project-name: "{{ .Repository }}"
+```
+
+The export needs an Operator image with the `sbomExport` capability, added in
+[kubescape/operator#492](https://github.com/kubescape/operator/pull/492); an older Operator
+ignores these settings.
+
+Converting an SBOM takes the Operator about nine times the SBOM's size in memory, one image at a
+time. SBOMs above `sbomExport.maxSBOMSize` (10 MiB) are skipped, and node-agent keeps SBOMs only up
+to `kubevuln.config.maxSBOMSize` (20 MiB). To export bigger SBOMs, raise `sbomExport.maxSBOMSize`,
+above 20 MiB also `kubevuln.config.maxSBOMSize`, and keep `operator.resources.limits.memory` at
+nine times `sbomExport.maxSBOMSize` plus 64Mi or more: the default 300Mi covers 20 MiB, 32 MiB
+needs 352Mi, for example 512Mi. `GOMEMLIMIT` follows the limit. The chart warns in the
+`ks-capabilities` ConfigMap when the limit is lower.
+
+With network policies on, the Operator may reach the port of `sbomExport.dependencyTrack.url`. If
+Dependency-Track runs in the cluster behind a Service whose `targetPort` differs from its port, add
+the `targetPort` to `sbomExport.dependencyTrack.egressPorts`. The rule allows any destination on
+these ports, because a network policy cannot name Dependency-Track's host; to limit it, set
+`sbomExport.dependencyTrack.egressTo` to the policy peers of Dependency-Track, for example:
+
+```yaml
+sbomExport:
+  dependencyTrack:
+    url: http://dtrack-apiserver.dtrack.svc
+    egressPorts: [8080]
+    egressTo:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: dtrack
+        podSelector:
+          matchLabels:
+            app: dtrack-apiserver
+```
+
+The layout rules, the resync and the permissions the API key needs are described in
+[the Operator doc](https://github.com/kubescape/operator/blob/main/docs/features/sbom-export.md).
+
 ## MCP endpoint for AI agents
 
 Set `storage.mcp.enabled: true` to let AI agents in the cluster (for example [Kagent](https://kagent.dev)) read Kubescape's results over [MCP](https://modelcontextprotocol.io). Storage serves read-only tools at
@@ -78,7 +142,7 @@ kubectl -n kagent create rolebinding kubescape-mcp --clusterrole=kubescape-mcp-r
 kubectl -n kubescape create rolebinding kubescape-mcp --clusterrole=kubescape-mcp-reader --serviceaccount=kagent:agent
 ```
 
-From storage v0.0.395, each tool call runs for at most `storage.mcp.callTimeout` (default 20s) and returns at most `storage.mcp.maxResponseBytes` (default 256 KiB); above that the agent gets a `TIMEOUT` or `RESPONSE_TOO_LARGE` tool error telling it to page or filter. How to call the endpoint, the tools and their arguments, the errors and the audit log: [MCP endpoint](https://github.com/kubescape/storage/blob/main/docs/features/mcp-endpoint.md) in the storage repository.
+From storage v0.0.391, each tool call runs for at most `storage.mcp.callTimeout` (default 20s) and returns at most `storage.mcp.maxResponseBytes` (default 256 KiB); above that the agent gets a `TIMEOUT` or `RESPONSE_TOO_LARGE` tool error telling it to page or filter. From storage v0.0.398, MCP calls also have their own admission limit, so they never take the capacity storage keeps for writes: `storage.mcp.maxRunning` calls at once (default 1), `storage.mcp.maxWaiting` more waiting for a slot (default 10), each for at most `storage.mcp.maxWait` (default 30s); a call beyond that gets HTTP 429 with `Retry-After`. How to call the endpoint, the tools and their arguments, the errors and the audit log: [MCP endpoint](https://github.com/kubescape/storage/blob/main/docs/features/mcp-endpoint.md) in the storage repository.
 
 ## Network policies
 
@@ -112,8 +176,98 @@ grew per-vulnerability `expiresAt`, `actionStatement`, `response`, `subcomponent
 status. Clusters that installed the chart before that change need the apply above, otherwise those
 fields are pruned or rejected.
 
-The CRDs under `templates/` (the node-agent sensing CRDs and `seccompprofiles`) are managed by Helm and
-do upgrade on their own.
+The CRDs under `templates/` (the node-agent sensing CRDs, `seccompprofiles`, and
+SandboxPolicy CRDs) are managed by Helm and do upgrade with the release.
+
+### SandboxPolicy CRD lifecycle and existing-install adoption
+
+The four SandboxPolicy definitions live in `templates/sandbox-policy-crds/`:
+`sandboxpolicies.kubescape.io`, `clustersandboxpolicies.kubescape.io`,
+`sandboxpolicyclasses.kubescape.io`, and `sandboxpolicynodestatuses.kubescape.io`.
+They are native Kubernetes API-server CRDs backed by etcd, not APIs served by
+the aggregated storage server. They render unconditionally, independently of
+`storage.enabled`, node-agent enablement and host sensors. Installing the APIs
+does not enable enforcement.
+Because these are templates, `--skip-crds` does not skip them. The release needs
+cluster-level permission to create/update these CRD definitions; external CRD
+management must be coordinated with Helm ownership rather than relying on that flag.
+
+Each rendered definition includes `helm.sh/resource-policy: keep`. Helm is asked
+to retain the CRD when a release operation would delete it, including uninstall,
+avoiding the deletion of its custom resources through deletion of the definition.
+This does not prevent direct deletion or garbage collection of individual
+policies, protect against administrator deletion, or keep enforcement running
+after its agent stops. Retained resources outlive an uninstalled release; reinstalling under a
+different release identity requires deliberate ownership reconciliation.
+
+These CRDs are cluster-scoped definitions, even when their custom resources are
+namespaced. Only one Helm release can own these four fixed names in a cluster.
+The ownership namespace below is the **release namespace**, not a namespace on
+the CRD itself. Do not adopt a definition belonging to another release or
+controller simply to make an upgrade pass.
+
+For installations that previously obtained these definitions from `crds/`, the
+first upgrade to the templated version may require explicit metadata adoption:
+
+1. Inventory and back up the existing definitions and their custom resources
+   with an unstructured tool such as `kubectl`. Inspect each existing definition's
+   `app.kubernetes.io/managed-by` label and `meta.helm.sh/release-name` /
+   `meta.helm.sh/release-namespace` annotations, and confirm the intended release
+   with `helm list --all-namespaces`. Stop if ownership belongs elsewhere.
+2. Review the [alpha API migration guide](https://github.com/kubescape/storage/blob/main/docs/features/sandbox-policy-api.md#composition-and-migration).
+   The revised schema replaces object-valued `file.default` with
+   `file.defaultByAccess`, requires explicit cluster namespace selectors, and
+   separates hook primitives. A schema upgrade does not convert stored objects.
+   Coordinate schema/data migration or controlled recreation before deploying
+   new typed consumers; the old schema can prune new fields. Do not blindly
+   delete policies or apply the new representation against the old schema.
+3. For definitions confirmed unowned (or already matching the intended owner),
+   deliberately set the metadata expected by Helm. Substitute the **actual**
+   existing release name and namespace. These commands do not use `--overwrite`;
+   stop and investigate any conflicting ownership rather than force takeover:
+
+   ```shell
+   (
+   set -e
+   RELEASE=kubescape
+   RELEASE_NAMESPACE=kubescape
+   for crd in sandboxpolicies.kubescape.io clustersandboxpolicies.kubescape.io \
+     sandboxpolicyclasses.kubescape.io sandboxpolicynodestatuses.kubescape.io; do
+     existing=$(kubectl get crd "$crd" --ignore-not-found -o name)
+     [ -n "$existing" ] || continue # Helm creates definitions not yet installed.
+     kubectl label crd "$crd" app.kubernetes.io/managed-by=Helm
+     kubectl annotate crd "$crd" \
+       meta.helm.sh/release-name="$RELEASE" \
+       meta.helm.sh/release-namespace="$RELEASE_NAMESPACE"
+   done
+   )
+   ```
+
+4. Perform the reviewed Helm upgrade using the same release identity and values.
+   The four definitions, including their retention annotations, then enter the
+   release manifest. Verify the installed schemas and existing policies before
+   enabling or updating enforcement. Render/lint checks alone do not prove a
+   successful live adoption or data migration.
+
+Subsequent upgrades manage the schemas through Helm. `keep` prevents deletion,
+not incompatible schema updates or data conversion; review rollback compatibility
+as well. After uninstall, retained definitions still carry ownership metadata:
+do not assume a new release name or another namespace can adopt them automatically.
+Retention depends on Helm honoring `keep` in the stored release manifest; verify
+upgrade/uninstall behavior with the Helm version used for your deployment. Local
+template tests are not a live retention or reinstall proof.
+
+> **Operator `v0.2.240` (the default `operator.image.tag`):**
+> - The admission controller reads the `includeClusterObjects: "false"` opt-out from the
+>   `RuntimeRuleAlertBinding`, not from the admitted object (kubescape/operator#494). A cluster-scoped
+>   object that carried the label to skip its rules is evaluated again after the upgrade. To keep
+>   cluster-scoped objects out, put the label on the binding instead, or, while
+>   `operator.rulesUpdateConfig.enabled` is `true`, set `operator.rulesUpdateConfig.excludeClusterObjects: true`.
+> - On start, the operator applies the scheduler `podLabels` and `podAnnotations` to existing recurring
+>   scan CronJobs, but it keeps keys the template no longer sets, because it cannot tell them apart from
+>   keys it added per schedule. If you remove a key from `podLabels` or `podAnnotations` (for example
+>   `sidecar.istio.io/inject`), remove it from the existing schedule CronJobs yourself; new schedules
+>   follow the current values.
 
 ## View results
 
@@ -191,7 +345,20 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | excludeControls | list | `[]` | Control IDs or legacy CIS section numbers omitted from every operator-triggered posture scan. Request exclusions are added to this list. |
 | defaultFrameworks | list | `[]` | Install-time posture frameworks when a scan omits `targetNames`. Empty = operator legacy fallbacks. Clear with `--set defaultFrameworks=null`. |
 | capabilities.agentRuntimePosture | string | `"disable"` | Grant the Kubescape scanner read-only access to the supported Agent Runtime resources: Sandbox, SandboxTemplate, and WorkerPool. |
+| capabilities.sbomExport | string | `"disable"` | Send the SBOMs of running images to Dependency-Track from the Operator. Needs `capabilities.nodeSbomGeneration`; see [SBOM export to Dependency-Track](#sbom-export-to-dependency-track) |
+| sbomExport.resyncInterval | string | `"1h"` | How often every running image is compared with Dependency-Track |
+| sbomExport.dependencyTrack.url | string | `""` | Base URL of the Dependency-Track API server; required with `capabilities.sbomExport` |
+| sbomExport.dependencyTrack.apiKeySecret.name | string | `""` | Existing Secret in ksNamespace holding the API key; required with `capabilities.sbomExport` |
+| sbomExport.dependencyTrack.apiKeySecret.key | string | `"apiKey"` | Key of the API key in that Secret |
+| sbomExport.maxSBOMSize | int | `10485760` | Largest SBOM, in bytes, the operator converts; `operator.resources.limits.memory` needs nine times this plus 64Mi, see [SBOM export to Dependency-Track](#sbom-export-to-dependency-track) |
+| sbomExport.dependencyTrack.egressPorts | list | `[]` | More ports the network policy lets the Operator reach, besides the port of the URL, e.g. a Service's `targetPort` |
+| sbomExport.dependencyTrack.egressTo | list | `[]` | NetworkPolicy peers the Dependency-Track egress rule allows; empty allows any destination |
+| sbomExport.dependencyTrack.rootProject | object | `{name: "{{ .Cluster }}", version: current, create: true}` | Root project, where the operator creates the parents it creates; with `create: false` it must exist and is never changed |
+| sbomExport.dependencyTrack.project | object | `{name: "{{ .Cluster }}/{{ .Namespace }}/{{ .Repository }}", version: "{{ .Tag }}", parent: {name: "{{ .Cluster }}/{{ .Namespace }}", version: current, create: true}}` | Where each image goes: Go templates over `.Cluster`, `.Namespace`, `.Repository`, `.Tag` and `.Labels`; namespaces can override them with `kubescape.io/dtrack-*` annotations |
 | capabilities.sandboxSeccomp | string | `"disable"` | Experimental. Enforce the syscall rules of SandboxPolicy `privilege` sections with seccomp. Profiles are injected through NRI (containerd >= 2.2 or CRI-O >= 1.34) and apply when a container starts. Requires the SandboxPolicy CRDs and a node-agent release that includes the seccomp layer; older images ignore it. |
+| capabilities.sandboxGateway | string | `"disable"` | Experimental. Creates the service account, cluster role and binding (all named `sandboxGateway.name`) that let the gateway's node controller write `SandboxGatewayNodeStatus`, and nothing else. Deploys no workload. Requires the SandboxPolicy CRDs. |
+| capabilities.sandboxPolicy | string | `"disable"` | Experimental. Lets the backend deliver SandboxPolicy objects through the synchronizer: adds copy sync entries for `sandboxpolicies` and `sandboxpolicyclasses` and the matching synchronizer RBAC, and a read-only copy entry for `sandboxpolicynodestatuses` so node-agent's per-node reports reach the backend (node-agent writes them on change with a 5-minute heartbeat since kubescape/node-agent#1182). Upgrade node-agent to a release with kubescape/node-agent#1182 before you enable it: an older node-agent rewrites every report every 5 s, and the synchronizer copies each rewrite to the backend. Requires the SandboxPolicy CRDs. |
+| sandboxGateway.name | string | `"sandbox-gateway"` | Name of the gateway service account, cluster role and cluster role binding. |
 | global.networkPolicy.enabled | bool | `true` | Create ingress NetworkPolicies for all components. **On by default**, see [Network policies](https://github.com/kubescape/helm-charts/blob/main/docs/features/network-policies.md) |
 | global.networkPolicy.createEgressRules | bool | `false` | Also restrict egress (DNS, kube-apiserver, proxy and the destinations each component needs) |
 | global.networkPolicy.apiServerIP | string | `""` | Pin the kube-apiserver egress rule to this IP |
@@ -205,6 +372,11 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | global.extraCaCertificates.secretName | bool | `""` | Name of the secret that contents will be mapped to `/etc/ssl/certs` in each workload |
 | certificates.strategy | string | `"template"` | Certificate management mode for the admission webhook and storage mTLS endpoints. Use `template` for standard Helm installs and `initContainer` for ArgoCD/GitOps-safe runtime certificate generation. |
 | operator.admissionService | object | `{}` | **DEPRECATED** — use `operator.admissionWebhooks.service.*` instead. If set, takes precedence over the new path for backward compatibility. Will be removed in a future release. |
+| operator.admissionWebhooks.networkPolicy.ingressFrom | list | `[]` | NetworkPolicyPeer list that narrows the admission webhook ingress; empty keeps it unrestricted (from anywhere). See docs/features/network-policies.md |
+| operator.admissionWebhooks.clientAuth.enabled | bool | `false` | Opt-in mutual TLS for the admission webhook. Requires an operator image that reads `ADMISSION_CLIENT_CA_FILE` (not yet in any release; see kubescape/operator#522) and `operatorSupportsClientCA: true`. See docs/features/admission-webhook-mtls.md |
+| operator.admissionWebhooks.clientAuth.secretName | string | `""` | Secret holding the trusted client-CA bundle; required when `clientAuth.enabled` |
+| operator.admissionWebhooks.clientAuth.caKey | string | `"ca.crt"` | Key within `clientAuth.secretName` that holds the CA bundle |
+| operator.admissionWebhooks.clientAuth.operatorSupportsClientCA | bool | `false` | Explicit attestation (asserted by you, not verified by Helm) that `operator.image.tag` enforces client-cert verification. Enabling mTLS requires BOTH this `true` AND an `operator.image.tag` that is not a released version known to lack the feature: every release up to and including `v0.2.240` is rejected even when this is `true`, including digest-pinned tags such as `v0.2.224@sha256:<digest>` (use a custom/dev build from kubescape/operator#522, or a newer release; a malformed digest is rejected) |
 | customScheduling.affinity | yaml |  | Use the `affinity` sub-section to define affinity rules that will apply to all of the workloads managed by the kubescape-operator |
 | customScheduling.nodeSelector | yaml | | Configure `nodeSelector` rules under the nodeSelector sub-section that will apply to all of the workloads managed by the kubescape-operator |
 | customScheduling.tolerations | yaml | | Define `tolerations` in the tolerations sub-section that will apply to all of the workloads managed by the kubescape-operator |
@@ -220,6 +392,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | kubescape.image.repository | string | `"quay.io/kubescape/kubescape"` | [source code](https://github.com/kubescape/kubescape/tree/master/httphandler) (public repo) |
 | kubescape.nodeSelector | object | `{}` | [Node selector](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) |
 | kubescape.serviceMonitor.enabled | bool | `false` | enable/disable service monitor for prometheus (operator) integration |
+| kubescape.networkPolicy.prometheusIngressFrom | list | `[]` | NetworkPolicyPeer list that narrows the Prometheus scrape ingress on the kubescape metrics port; empty keeps it unrestricted (from anywhere). See docs/features/network-policies.md |
 | kubescape.skipUpdateCheck | bool | `false` | skip check for a newer version |
 | kubescape.volumes | object | `[]` | Additional volumes for Kubescape |
 | kubescape.volumeMounts | object | `[]` | Additional volumeMounts for Kubescape |
@@ -235,6 +408,8 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | kubevuln.nodeSelector | object | `{}` | [Node selector](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) |
 | kubevuln.volumes | object | `[]` | Additional volumes for the image vulnerability scanning |
 | kubevuln.volumeMounts | object | `[]` | Additional volumeMounts for the image vulnerability scanning |
+| kubevuln.livenessProbe | object | `{"initialDelaySeconds":3,"periodSeconds":3}` | Timing of the kubevuln liveness probe on `/v1/liveness`: any of `initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold`, `successThreshold`, `terminationGracePeriodSeconds`. The kubelet restarts kubevuln after `failureThreshold` failed probes in a row, each allowed `timeoutSeconds` (Kubernetes defaults: 1s and 3). Raise `timeoutSeconds`, `periodSeconds` or `failureThreshold` if kubevuln is restarted while busy with large images. The probe's handler is fixed: `httpGet`, `exec`, `tcpSocket` and `grpc` are ignored |
+| kubevuln.readinessProbe | object | `{}` | Timing of the kubevuln readiness probe on `/v1/readiness`, same fields as `kubevuln.livenessProbe` except `terminationGracePeriodSeconds`, which Kubernetes rejects on readiness probes and the chart drops. Empty uses the Kubernetes defaults |
 | kubevuln.tmpDirPersistence.ephemeral | bool | `false` | With `tmpDirPersistence.enabled`, create the `/tmp` claim per pod as a [generic ephemeral volume](https://kubernetes.io/docs/concepts/storage/ephemeral-volumes/#generic-ephemeral-volumes) instead of a standalone PVC: deleted with the pod, not counted against the ephemeral-storage limits |
 | kubevuln.grypeDbEphemeral.enabled | bool | `false` | Put the Grype DB on a generic ephemeral volume (`storageClassName`, `accessModes`, `size` (default `10Gi`), `annotations`) instead of an emptyDir; takes precedence over `config.grypeDbPersistence` |
 | kubevuln.config.grypeDbListingURL | string | `""` | Parameter to override the default Grype vulnerability database URL (listings.json format) |
@@ -253,14 +428,18 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | operator.nodeSelector | object | `{}` | [Node selector](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) |
 | operator.volumes | object | `[]` | Additional volumes for the web socket |
 | operator.volumeMounts | object | `[]` | Additional volumeMounts for the web socket |
+| operator.rulesUpdateConfig.excludeClusterObjects | bool | `false` | While `operator.rulesUpdateConfig.enabled` is `true`, the admission controller ignores rule bindings and runs every rule. Set this to `true` to skip cluster-scoped objects (Nodes, ClusterRoles, ...) in that mode. It needs an operator release with kubescape/operator#494: the default `operator.image.tag` has it, v0.2.220 and earlier don't |
 | storage.hostNetwork | bool | `false` | Bind the storage APIServer to the host network. Required when using a custom CNI where the control plane cannot reach pod IPs |
 | storage.containerProfileSqliteBackend | bool | `false` | Serve ContainerProfiles from storage's SQLite-native backend (payload and metadata in one transaction). Requires `storage.singleWriterEnabled`. Every storage start migrates existing profiles before serving; run `storage.containerProfileMigrationDryRun` once first. See [the storage doc](https://github.com/kubescape/storage/blob/main/docs/features/containerprofile-sqlite-backend.md) |
 | storage.containerProfileMigrationDryRun | bool | `false` | At storage start, log what the ContainerProfile migration to the SQLite backend would do, without writing anything. Cannot be combined with `storage.containerProfileSqliteBackend` |
 | storage.containerProfileMigrationStartupProbe.periodSeconds | int | `10` | With `storage.containerProfileSqliteBackend` or `storage.containerProfileMigrationDryRun` on, storage runs the migration before it serves `/livez`. A startup probe gives it up to `periodSeconds` x `failureThreshold` seconds (10 minutes by default) before the liveness probe can restart it |
 | storage.containerProfileMigrationStartupProbe.failureThreshold | int | `60` | See `storage.containerProfileMigrationStartupProbe.periodSeconds` |
-| storage.mcp.callTimeout | string | `""` | Longest one MCP tool call may run, as a duration such as `30s`; empty keeps storage's default (20s); needs storage v0.0.395 or later |
+| storage.mcp.callTimeout | string | `""` | Longest one MCP tool call may run, as a duration such as `30s`; empty keeps storage's default (20s); needs storage v0.0.391 or later |
 | storage.mcp.enabled | bool | `false` | Serve the read-only [MCP endpoint for AI agents](#mcp-endpoint-for-ai-agents) |
-| storage.mcp.maxResponseBytes | int | `0` | Largest MCP tool result in bytes; 0 keeps storage's default (262144, 256 KiB); needs storage v0.0.395 or later |
+| storage.mcp.maxResponseBytes | int | `0` | Largest MCP tool result in bytes; 0 keeps storage's default (262144, 256 KiB); needs storage v0.0.391 or later |
+| storage.mcp.maxRunning | int | `0` | MCP calls storage runs at once, apart from its other requests; 0 keeps storage's default (1); needs storage v0.0.398 or later |
+| storage.mcp.maxWaiting | string | `""` | MCP calls that wait for a free slot (0: none wait); empty keeps storage's default (10); needs storage v0.0.398 or later |
+| storage.mcp.maxWait | string | `""` | Longest an MCP call waits for a slot before it gets HTTP 429, as a duration such as `30s`; empty keeps storage's default (30s); needs storage v0.0.398 or later |
 | storage.mcp.readerClusterRoles | bool | `true` | With `storage.mcp.enabled`, create the `kubescape-mcp-reader` and `kubescape-mcp-runtime-reader` ClusterRoles |
 | nodeAgent.autoscaler.bottlerocketAutoDetect | bool | `true` | When the autoscaler is enabled, auto-detect AWS Bottlerocket nodes and set `seLinuxType: super_t` on the node-agent DaemonSet rendered for that node group, so you don't need to `--set nodeAgent.seLinuxType=super_t` manually |
 | nodeAgent.config.httpExporterConfig.tokenFile | string | `"/var/run/secrets/kubescape.io/api-token/token"` | Projected service-account token that node-agent and the operator send to the synchronizer HTTP endpoint (see `global.apiAuth`) |
@@ -268,7 +447,18 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | nodeAgent.gVisorStart.socketDirectory | string | `/run/kubescape/gvisor` | Pre-created root-owned 0700 host directory. Mounted as `Directory`; the receiver uses `events.sock` inside it. |
 | nodeAgent.gVisorStart.runtimeEndpoint | string | `""` | Absolute local CRI socket path, or empty to reuse node-agent's detected runtime endpoint and existing mounts. |
 | nodeAgent.gVisorStart.runtimeHandler | string | `runsc` | Expected CRI runtime handler. |
+| nodeAgent.gVisorStart.stopObservations | bool | `false` | Also export container stops matched to verified starts. Requires `nodeAgent.gVisorStart.enabled`, an image containing node-agent #1094 and the extra trace points described in [setup and validation](../../docs/features/gvisor-start-source.md#stop-observations). |
+| nodeAgent.sandboxPolicy.enabled | bool | `false` | Enable node-agent sandbox policy (exec enforcement, and the privilege, network and file sections; needs the SandboxPolicy CRDs, node-agent #1054 for exec and node-agent #1067 for the sections, which older releases ignore). Writes the `sandboxPolicy*` config keys below, grants the SandboxPolicy RBAC (read SandboxPolicy, ClusterSandboxPolicy and SandboxPolicyClasses; create SandboxPolicyNodeStatus and update its status) and sets `mountPropagation: HostToContainer` on the node-agent `/host` and `/run` volumeMounts, which node-agent sandbox policy requires (it fails closed without it). The `sandboxPolicy*` keys cannot also be set through `nodeAgent.config.extra`. |
+| nodeAgent.sandboxPolicy.image | string | `""` | Required when enabled: the per-binding enforce_exec owner image (`sandboxPolicyImage`). On the qualified AL2023 kernels node-agent runs the shared engine from its compiled-in product images (node-agent #1101) and does not load it. |
+| nodeAgent.sandboxPolicy.privilegeImage | string | `ghcr.io/inspektor-gadget/gadget/enforce_privilege:latest` | `sandboxPolicyPrivilegeImage`: the privilege section gadget. node-agent loads it from the `tracers.tar` in its own image, not from a registry. An empty name turns the section off (node-agent refuses its policies with `PrivilegeNotConfigured`). |
+| nodeAgent.sandboxPolicy.networkImage | string | `ghcr.io/inspektor-gadget/gadget/enforce_network:latest` | `sandboxPolicyNetworkImage`: the network section gadget, from the node-agent `tracers.tar`. An empty name turns the section off (`NetworkNotConfigured`). |
+| nodeAgent.sandboxPolicy.fileImage | string | `ghcr.io/inspektor-gadget/gadget/enforce_file:latest` | `sandboxPolicyFileImage`: the file section gadget, from the node-agent `tracers.tar`. An empty name turns the section off (`FileNotConfigured`). |
+| nodeAgent.sandboxPolicy.runtimeHelperExemption | bool | `false` | `sandboxPolicyRuntimeHelperExemption`: the node operator's consent to exempt OCI runtime hooks in a pod's cgroup from the privilege section. When `false`, a Strict privilege section judges the hooks too. |
+| nodeAgent.sandboxPolicy.containerdSocket | string | `/run/containerd/containerd.sock` | `sandboxPolicyContainerdSocket`: an absolute path other than `/` (the chart refuses anything else; node-agent also requires it canonical). |
+| nodeAgent.sandboxPolicy.controlRoot | string | `/sys/fs/cgroup/kubescape-sandbox-policy` | `sandboxPolicyControlRoot`: the cgroup control root for bindings, an absolute path other than `/` (the chart refuses anything else; node-agent also requires it canonical). |
+| nodeAgent.sandboxPolicy.maxOwners | int | `0` | `sandboxPolicyMaxOwners`, a non-negative integer; `0` keeps node-agent's default (IG's legacy owner hard cap), and node-agent refuses a value above that cap. |
 | nodeAgent.config.hostSensor.enabled | bool | `true` | Defines `KS_ENABLE_HOST_SCANNER` in kubescape to enable [host scanner feature](https://kubescape.io/docs/components/host-sensor/)
+| nodeAgent.config.hostSensor.excludedSensors | list | `[]` | Host sensors that node-agent skips, by kind, while the other sensors keep running. For example, set `[KubeProxyInfo]` on clusters without kube-proxy (such as Cilium's kube-proxy replacement), where that sensor fails on every interval. Valid kinds: `OsReleaseFile`, `KernelVersion`, `LinuxSecurityHardeningStatus`, `OpenPortsList`, `LinuxKernelVariables`, `KubeletInfo`, `KubeProxyInfo`, `ControlPlaneInfo`, `CloudProviderInfo`, `CNIInfo`. Existing host-data objects of an excluded kind are not cleared; they are removed only when their Node is deleted. Needs node-agent with kubescape/node-agent#984 (the default image has it) |
 | nodeAgent.config.tracers.capSys | string | `enable` | Allow capSys tracing when required by enabled node-agent features. Set to disable to force-disable the capSys tracer |
 | nodeAgent.config.tracers.dns | string | `enable` | Allow dns tracing when required by enabled node-agent features. Set to disable to force-disable the dns tracer |
 | nodeAgent.config.tracers.exec | string | `enable` | Allow exec tracing when required by enabled node-agent features. Set to disable to force-disable the exec tracer |
