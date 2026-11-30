@@ -317,20 +317,26 @@ kubectl delete ns kubescape
 > install (namespace UID, DaemonSet UID, the revision in ConfigMap
 > `<release>-fence-release`), retires its node's fence, and reports per node.
 > The hook succeeds only when every node-agent node reports `Retired` or
-> `NoGraph`; otherwise the uninstall fails and the hook tries to delete the
-> request (best effort: the request can remain).
+> `NoGraph`; otherwise the uninstall fails and the hook deletes the request
+> (best effort: the request can remain). The hook Job is kept after a failure.
 >
 > A failed hook does **not** mean the fence is still armed everywhere. Each
-> node-agent retires its node's fence on its own, before it writes its status,
+> node-agent retires its node's fence on its own, before it reports `Retired`,
 > and a retirement is never rolled back. A failed hook (a timeout, a node that
 > refused or failed, a status write that failed after the retirement) can
 > therefore leave some, all or none of the nodes retired. Before retrying or
-> removing the fence by hand, inspect the per-node results:
+> removing the fence by hand, inspect the per-node results. The hook prints
+> them as one JSON line in its log (each node's `phase`, with `Missing` for a
+> node without a result, and `reason`):
+> `kubectl logs -n <release-namespace> job/<release-name>-fence-retire`. If
+> the request still exists,
 > `kubectl get fenceretirement <release-namespace>.<release-name> -o yaml`
-> (if the request still exists) lists each node's `phase` (`Retired`, `NoGraph`, `Refused`,
-> `Failed` or `Observed`), `reason` and `kernelRetired`, and the exec-policy
-> `SandboxPolicyNodeStatus` of a retired node carries the `ExecFenceRetired`
-> Degraded reason. A node without a result is in an unknown state. Requirements
+> also lists each node's `kernelRetired`. `Retired` and `NoGraph` are final. A
+> node that reports `Failed` or `Observed`, or that has no result, is in an
+> unknown state: its fence may already be retired. `kernelRetired: true`
+> proves the retirement; `false` does not prove the fence is still armed. The
+> exec-policy `SandboxPolicyNodeStatus` of a node whose node-agent read its
+> retirement back carries the `ExecFenceRetired` Degraded reason. Requirements
 > and operator rules:
 >
 > - Run `helm uninstall --timeout 360s` or longer: the hook Job has a 300 s
