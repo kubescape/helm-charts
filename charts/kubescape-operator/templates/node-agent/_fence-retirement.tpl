@@ -168,7 +168,7 @@ enrollmentConfigMap: {{ .Values.nodeAgent.sandboxPolicy.fenceRetirement.enrollme
 {{- end }}
 {{- end -}}
 
-{{/* Hook annotations. The weight -10 identity and RBAC are also requested for deletion when a later hook fails (hook-failed; inert on Helm v3.22.1, where before-hook-creation replaces them on the next attempt). */}}
+{{/* Hook annotations. The weight -10 identity and RBAC carry hook-succeeded: Helm v3.22.1 deletes them once they completed, also when the weight 0 Job then fails while watched (the failed Job is kept: it has no hook-failed). hook-failed covers their own failure; if the Job cannot even be created they stay, and before-hook-creation replaces them on the next attempt. */}}
 {{- define "fenceRetirement.hookAnnotations" -}}
 helm.sh/hook: pre-delete
 helm.sh/hook-weight: {{ . | quote }}

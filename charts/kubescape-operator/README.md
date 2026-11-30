@@ -287,18 +287,6 @@ kubectl get vulnerabilitymanifests -A
 
 ## Uninstall
 
-You can uninstall this helm chart by running the following command:
-
-```shell
-helm uninstall kubescape -n kubescape
-```
-
-Then, delete the kubescape namespace:
-
-```shell
-kubectl delete ns kubescape
-```
-
 > **Sandbox policy exec restart fence (designated fence build only).** If
 > `nodeAgent.sandboxPolicy.enabled` is set and node-agent runs the designated
 > exec-fence build, uninstalling does **not** turn off the exec restart fence
@@ -310,6 +298,23 @@ kubectl delete ns kubescape
 > not retire), every exec in a Strict pod stays denied (EPERM) until an
 > administrator removes the fence on each such node. Setting `sandboxPolicy.enabled: false` does not remove it either.
 >
+> Read the rules below before you uninstall a release that uses
+> `nodeAgent.sandboxPolicy.fenceRetirement`.
+
+You can uninstall this helm chart by running the following command (the
+`--timeout` matters with `nodeAgent.sandboxPolicy.fenceRetirement`; see
+below):
+
+```shell
+helm uninstall kubescape -n kubescape --timeout 360s
+```
+
+Then, once the uninstall succeeded, delete the kubescape namespace:
+
+```shell
+kubectl delete ns kubescape
+```
+
 > **Authorized uninstall lift (`nodeAgent.sandboxPolicy.fenceRetirement.enabled`).**
 > `helm uninstall` runs a pre-delete hook: a transient ServiceAccount
 > `<release>-fence-retire` creates the cluster-scoped `FenceRetirement`
@@ -343,10 +348,11 @@ kubectl delete ns kubescape
 >   deadline, and Helm's default 5 m timeout races it (the uninstall then fails,
 >   possibly after some nodes retired, and must be retried).
 > - Use Helm v3.22.1 or newer (the version the hook ordering was qualified
->   with). Older Helm versions are unsupported. On v3.22.1 the `hook-failed`
->   delete policy does not remove the hook's ServiceAccount and RBAC after a
->   failed hook: they stay until the next attempt replaces them
->   (`before-hook-creation`).
+>   with). Older Helm versions are unsupported. On v3.22.1, when the hook Job
+>   fails while Helm waits for it, Helm deletes the hook's ServiceAccount and
+>   RBAC (they completed, and carry `hook-succeeded`) and keeps the failed Job
+>   and its log. They stay only when the Job cannot be created at all; the
+>   next attempt then replaces them (`before-hook-creation`).
 > - Grant no `edit` or `admin` (nor `create pods`, `create`/`update secrets`, or
 >   `update configmaps`) in the release namespace to anyone who is not a
 >   cluster admin. Write access to the release namespace is admin-equivalent

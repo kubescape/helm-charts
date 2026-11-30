@@ -230,3 +230,28 @@ tests:
           value:
             - key: dedicated
               operator: Exists
+  - it: renders no hook container resources by default
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+  - it: renders the hook container resources from values
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 64Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
