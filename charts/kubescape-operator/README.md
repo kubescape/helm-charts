@@ -306,9 +306,9 @@ kubectl delete ns kubescape
 > (`nodeAgent.sandboxPolicy.fenceRetirement.enabled`, below) is enabled and its
 > pre-delete hook succeeds. The default node-agent build never attaches the
 > fence. Without a successful hook (`kubectl delete ns`, deleting the node-agent
-> DaemonSet, `helm uninstall --no-hooks`, or a failed hook), every exec in a
-> Strict pod stays denied (EPERM) until an administrator removes the fence on
-> each node. Setting `sandboxPolicy.enabled: false` does not remove it either.
+> DaemonSet, `helm uninstall --no-hooks`, or a failed hook, on the nodes it did
+> not retire), every exec in a Strict pod stays denied (EPERM) until an
+> administrator removes the fence on each such node. Setting `sandboxPolicy.enabled: false` does not remove it either.
 >
 > **Authorized uninstall lift (`nodeAgent.sandboxPolicy.fenceRetirement.enabled`).**
 > `helm uninstall` runs a pre-delete hook: a transient ServiceAccount
@@ -317,12 +317,25 @@ kubectl delete ns kubescape
 > install (namespace UID, DaemonSet UID, the revision in ConfigMap
 > `<release>-fence-release`), retires its node's fence, and reports per node.
 > The hook succeeds only when every node-agent node reports `Retired` or
-> `NoGraph`; otherwise it deletes the request, the uninstall fails and the
-> fence stays armed. Requirements and operator rules:
+> `NoGraph`; otherwise the uninstall fails and the hook tries to delete the
+> request (best effort: the request can remain).
+>
+> A failed hook does **not** mean the fence is still armed everywhere. Each
+> node-agent retires its node's fence on its own, before it writes its status,
+> and a retirement is never rolled back. A failed hook (a timeout, a node that
+> refused or failed, a status write that failed after the retirement) can
+> therefore leave some, all or none of the nodes retired. Before retrying or
+> removing the fence by hand, inspect the per-node results:
+> `kubectl get fenceretirement <release-namespace>.<release-name> -o yaml`
+> (if the request still exists) lists each node's `phase` (`Retired`, `NoGraph`, `Refused`,
+> `Failed` or `Observed`), `reason` and `kernelRetired`, and the exec-policy
+> `SandboxPolicyNodeStatus` of a retired node carries the `ExecFenceRetired`
+> Degraded reason. A node without a result is in an unknown state. Requirements
+> and operator rules:
 >
 > - Run `helm uninstall --timeout 360s` or longer: the hook Job has a 300 s
->   deadline, and Helm's default 5 m timeout races it (the uninstall then fails
->   closed and must be retried).
+>   deadline, and Helm's default 5 m timeout races it (the uninstall then fails,
+>   possibly after some nodes retired, and must be retried).
 > - Use Helm v3.22.1 or newer (the version the hook ordering was qualified
 >   with). Older Helm versions are unsupported. On v3.22.1 the `hook-failed`
 >   delete policy does not remove the hook's ServiceAccount and RBAC after a

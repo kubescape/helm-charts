@@ -128,3 +128,105 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: the name of the node enrollment ConfigMap"
+  - it: grants the hook ServiceAccount the OpenShift nonroot-v2 SCC, never privileged
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      global.openshift.scc.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 7
+      - documentIndex: 6
+        isKind:
+          of: RoleBinding
+      - documentIndex: 6
+        equal:
+          path: metadata.name
+          value: fence-fixture-fence-retire-scc
+      - documentIndex: 6
+        equal:
+          path: metadata.namespace
+          value: kubescape
+      - documentIndex: 6
+        equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: system:openshift:scc:nonroot-v2
+      - documentIndex: 6
+        equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: fence-fixture-fence-retire
+              namespace: kubescape
+      - documentIndex: 6
+        equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-delete
+      - documentIndex: 6
+        equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-10"
+      - documentIndex: 5
+        equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 65532
+  - it: renders no SCC binding without OpenShift SCC support
+    template: node-agent/fence-retirement-hook.yaml
+    asserts:
+      - hasDocuments:
+          count: 6
+      - notEqual:
+          path: kind
+          value: RoleBinding
+        documentIndex: 5
+  - it: renders no hook tolerations by default
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+  - it: inherits the node-agent tolerations
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.tolerations:
+        - key: dedicated
+          operator: Equal
+          value: agents
+          effect: NoSchedule
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: dedicated
+              operator: Equal
+              value: agents
+              effect: NoSchedule
+  - it: falls back to the customScheduling tolerations
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      customScheduling.tolerations:
+        - operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - operator: Exists
+  - it: prefers the node-agent tolerations over customScheduling, as the DaemonSet does
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.tolerations:
+        - key: dedicated
+          operator: Exists
+      customScheduling.tolerations:
+        - operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: dedicated
+              operator: Exists

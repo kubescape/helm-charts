@@ -120,6 +120,11 @@ spec:
       enableServiceLinks: false
       nodeSelector:
         kubernetes.io/os: linux
+      {{- /* Same precedence as the node-agent DaemonSet (node-agent.podSpec tolerations). */}}
+      {{- with (.Values.nodeAgent.tolerations | default .Values.customScheduling.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ $i.hookUser }}
@@ -154,4 +159,25 @@ spec:
               drop: ["ALL"]
             seccompProfile:
               type: RuntimeDefault
+{{- if .Values.global.openshift.scc.enabled }}
+---
+{{- /* OpenShift: the hook Job runs as a fixed non-root UID, like the other non-root workloads (nonroot-v2, never privileged). */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ printf "%s-scc" $n.account }}
+  namespace: {{ $n.namespace }}
+  annotations:
+    {{- include "fenceRetirement.hookAnnotations" "-10" | nindent 4 }}
+  labels:
+    {{- include "kubescape-operator.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "app" $n.account "tier" .Values.global.namespaceTier) | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:nonroot-v2
+subjects:
+  - kind: ServiceAccount
+    name: {{ $n.account }}
+    namespace: {{ $n.namespace }}
+{{- end }}
 {{- end }}

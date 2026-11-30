@@ -112,7 +112,9 @@ tests:
           errorMessage: fenceSelector requires the named enrollment ConfigMap
   - it: renders the CRD, agent status RBAC, writer RBAC and the guard policy
     template: node-agent/fence-selector-intent.yaml
-    capabilities:
+    capabilities: &kube130
+      majorVersion: 1
+      minorVersion: 30
       apiVersions: [batch/v1]
     release:
       name: fence-fixture
@@ -224,8 +226,7 @@ tests:
           value: ["Deny"]
   - it: pins the trust anchor in the node-agent env and mounts authority rw and the store
     template: node-agent/daemonset.yaml
-    capabilities:
-      apiVersions: [batch/v1]
+    capabilities: *kube130
     set: *enabled
     asserts:
       - contains:
@@ -278,3 +279,40 @@ tests:
             hostPath:
               path: /etc/kubescape/fence-retirement
               type: Directory
+  - it: refuses Kubernetes older than 1.30 (ValidatingAdmissionPolicy v1)
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      majorVersion: 1
+      minorVersion: 29
+      apiVersions: [batch/v1]
+    set: *enabled
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceSelector requires Kubernetes 1.30 or newer (admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy); the target is v1.29.0"
+  - it: refuses the oldest Kubernetes the chart admits (1.28)
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      majorVersion: 1
+      minorVersion: 28
+      apiVersions: [batch/v1]
+    set: *enabled
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceSelector requires Kubernetes 1.30 or newer (admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy); the target is v1.28.0"
+  - it: renders the guard policy as admissionregistration.k8s.io/v1 on 1.30
+    template: node-agent/fence-selector-intent.yaml
+    capabilities: *kube130
+    release:
+      name: fence-fixture
+      namespace: kubescape
+    set: *enabled
+    asserts:
+      - documentIndex: 7
+        isKind:
+          of: ValidatingAdmissionPolicy
+      - documentIndex: 7
+        isAPIVersion:
+          of: admissionregistration.k8s.io/v1
+      - documentIndex: 8
+        isKind:
+          of: ValidatingAdmissionPolicyBinding

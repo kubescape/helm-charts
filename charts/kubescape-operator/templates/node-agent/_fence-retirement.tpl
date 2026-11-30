@@ -3,7 +3,9 @@ F3 MVP: RBAC-authorized uninstall lift of the exec restart fence (off by default
 Only the transient pre-delete hook ServiceAccount can create the cluster-scoped
 FenceRetirement request <namespace>.<release>. node-agent reads it, binds it to this
 install (namespace UID, DaemonSet UID, the release revision in <release>-fence-release)
-and only then retires its node's fence. Every failure leaves the fence armed.
+and only then retires its node's fence. Each node retires independently, before its
+status report (which can fail), and retirement is never rolled back: a failed hook
+can leave some or all nodes retired. Deleting the request after a failure is best effort.
 */}}
 
 {{/*
