@@ -1,0 +1,201 @@
+suite: Sandbox gateway inputs of node-agent
+capabilities:
+  majorVersion: 1
+  minorVersion: 33
+  apiVersions:
+  - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  capabilities.sandboxGateway: enable
+  sandboxGateway.nodeController.image.tag: v0.0.1
+  sandboxGateway.processor.image.tag: v0.0.1
+  sandboxGateway.drainHelper.image.tag: v0.0.1
+  nodeAgent.sandboxPolicy.enabled: true
+  nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+tests:
+- it: renders no node-agent gateway RBAC by default
+  template: node-agent/sandbox-gateway-rbac.yaml
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: reads the trust ConfigMap by name only
+  template: node-agent/sandbox-gateway-rbac.yaml
+  asserts:
+  - hasDocuments:
+      count: 4
+  - isKind:
+      of: Role
+    documentIndex: 0
+  - equal:
+      path: metadata.name
+      value: node-agent-sandbox-gateway-trust
+    documentIndex: 0
+  - equal:
+      path: metadata.namespace
+      value: kubescape
+    documentIndex: 0
+  - equal:
+      path: rules
+      value:
+      - apiGroups: [""]
+        resources: ["configmaps"]
+        resourceNames: ["sandbox-gateway-trust"]
+        verbs: ["get", "watch"]
+    documentIndex: 0
+  - equal:
+      path: subjects
+      value:
+      - kind: ServiceAccount
+        name: node-agent
+        namespace: kubescape
+    documentIndex: 1
+  - equal:
+      path: roleRef
+      value:
+        apiGroup: rbac.authorization.k8s.io
+        kind: Role
+        name: node-agent-sandbox-gateway-trust
+    documentIndex: 1
+- it: reads the cluster DNS Service by name and lists EndpointSlices in its namespace only
+  template: node-agent/sandbox-gateway-rbac.yaml
+  set:
+    sandboxGateway.dnsService: openshift-dns/dns-default
+  asserts:
+  - isKind:
+      of: Role
+    documentIndex: 2
+  - equal:
+      path: metadata.namespace
+      value: openshift-dns
+    documentIndex: 2
+  - equal:
+      path: rules
+      value:
+      - apiGroups: [""]
+        resources: ["services"]
+        resourceNames: ["dns-default"]
+        verbs: ["get"]
+      - apiGroups: ["discovery.k8s.io"]
+        resources: ["endpointslices"]
+        verbs: ["list"]
+    documentIndex: 2
+  - equal:
+      path: metadata.namespace
+      value: openshift-dns
+    documentIndex: 3
+  - equal:
+      path: subjects
+      value:
+      - kind: ServiceAccount
+        name: node-agent
+        namespace: kubescape
+    documentIndex: 3
+- it: lists ServiceCIDRs only when the gateway is enabled
+  template: node-agent/clusterrole.yaml
+  asserts:
+  - contains:
+      path: rules
+      content:
+        apiGroups: ["networking.k8s.io"]
+        resources: ["servicecidrs"]
+        verbs: ["list"]
+- it: grants no ServiceCIDRs when the gateway is disabled
+  template: node-agent/clusterrole.yaml
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - notExists:
+      path: 'rules[*].resources[?(@ == "servicecidrs")]'
+- it: lets node-agent reach the gateway health port
+  template: node-agent/networkpolicy.yaml
+  set:
+    global.networkPolicy.enabled: true
+    global.networkPolicy.createEgressRules: true
+    sandboxGateway.healthPort: 19444
+  asserts:
+  - contains:
+      path: spec.egress
+      content:
+        ports:
+        - port: 19444
+          protocol: TCP
+- it: has no health port rule when the gateway is disabled
+  template: node-agent/networkpolicy.yaml
+  set:
+    global.networkPolicy.enabled: true
+    global.networkPolicy.createEgressRules: true
+    capabilities.sandboxGateway: disable
+  asserts:
+  - notContains:
+      path: spec.egress
+      content:
+        ports:
+        - port: 18444
+          protocol: TCP
+- it: writes the gateway keys with the DaemonSet's pod selector
+  template: node-agent/configmap.yaml
+  release:
+    name: ks
+  set:
+    sandboxGateway.outboundLimit.dnsDestinations: ["10.96.0.10:53"]
+    sandboxGateway.outboundLimit.otlpDestinations: ["10.96.5.5:4318"]
+    sandboxGateway.outboundLimit.extraDestinations: ["10.0.9.9:443"]
+    sandboxGateway.outboundLimit.exemptCIDRs: ["10.0.0.0/16"]
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"sandboxPolicyGatewayEnabled": true,\s*"sandboxPolicyGatewayListenPort": 18443,\s*"sandboxPolicyGatewayHealthPort": 18444,\s*"sandboxPolicyGatewayTrustNamespace": "kubescape",\s*"sandboxPolicyGatewayProbeInterval": "500ms",\s*"sandboxPolicyGatewayProbeTimeout": "400ms",\s*"sandboxPolicyGatewayHealthyFor": "10s",\s*"sandboxPolicyGatewayCertificateMargin": "5m",\s*"sandboxPolicyGatewayDNSService": "kube-system/kube-dns",\s*"sandboxPolicyGatewayExemptCIDRs": \["10.0.0.0/16"\],\s*"sandboxPolicyGatewayProxyNamespace": "kubescape",\s*"sandboxPolicyGatewayProxyPodSelector": "app.kubernetes.io/component=sandbox-gateway,app.kubernetes.io/instance=ks",\s*"sandboxPolicyGatewayProxyAllowedDestinations": \["10.96.0.10:53","10.96.5.5:4318","10.0.9.9:443"\],'
+- it: the pod selector matches the DaemonSet's pod labels
+  release:
+    name: ks
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"sandboxPolicyGatewayProxyPodSelector": "app.kubernetes.io/component=sandbox-gateway,app.kubernetes.io/instance=ks"'
+    template: node-agent/configmap.yaml
+  - equal:
+      path: spec.template.metadata.labels["app.kubernetes.io/component"]
+      value: sandbox-gateway
+    template: sandbox-gateway/daemonset.yaml
+  - equal:
+      path: spec.template.metadata.labels["app.kubernetes.io/instance"]
+      value: ks
+    template: sandbox-gateway/daemonset.yaml
+- it: allows the cluster DNS ClusterIP looked up at install
+  template: node-agent/configmap.yaml
+  kubernetesProvider:
+    scheme:
+      "v1/Service":
+        gvr:
+          version: v1
+          resource: services
+        namespaced: true
+    objects:
+    - apiVersion: v1
+      kind: Service
+      metadata:
+        name: kube-dns
+        namespace: kube-system
+      spec:
+        clusterIP: 10.96.0.10
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"sandboxPolicyGatewayProxyAllowedDestinations": \["10.96.0.10:53"\],'
+- it: writes an empty list when nothing is known
+  template: node-agent/configmap.yaml
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"sandboxPolicyGatewayProxyAllowedDestinations": \[\],'
+- it: writes no gateway keys without node-agent sandbox policy
+  template: node-agent/configmap.yaml
+  set:
+    nodeAgent.sandboxPolicy.enabled: false
+  asserts:
+  - notMatchRegex:
+      path: data["config.json"]
+      pattern: sandboxPolicyGateway

@@ -1,0 +1,229 @@
+suite: Sandbox gateway DaemonSet
+templates:
+- sandbox-gateway/daemonset.yaml
+- sandbox-gateway/configmap.yaml
+capabilities:
+  majorVersion: 1
+  minorVersion: 33
+  apiVersions:
+  - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  capabilities.sandboxGateway: enable
+  sandboxGateway.nodeController.image.tag: v0.0.1
+  sandboxGateway.processor.image.tag: v0.0.1
+  sandboxGateway.drainHelper.image.tag: v0.0.1
+tests:
+- it: renders nothing by default
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: runs on the host network with a surge rollout
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - isKind:
+      of: DaemonSet
+  - equal:
+      path: metadata.name
+      value: sandbox-gateway
+  - equal:
+      path: spec.template.spec.hostNetwork
+      value: true
+  - equal:
+      path: spec.template.spec.serviceAccountName
+      value: sandbox-gateway
+  - equal:
+      path: spec.updateStrategy
+      value:
+        type: RollingUpdate
+        rollingUpdate:
+          maxSurge: 1
+          maxUnavailable: 0
+  - equal:
+      path: spec.template.spec.terminationGracePeriodSeconds
+      value: 45
+  - equal:
+      path: spec.template.spec.securityContext.supplementalGroups
+      value: [101]
+- it: declares no container port on any container
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[*].ports
+  - notExists:
+      path: spec.template.spec.initContainers[*].ports
+- it: carries the node-agent pod selector labels on its pods
+  template: sandbox-gateway/daemonset.yaml
+  release:
+    name: ks
+  asserts:
+  - equal:
+      path: spec.template.metadata.labels["app.kubernetes.io/component"]
+      value: sandbox-gateway
+  - equal:
+      path: spec.template.metadata.labels["app.kubernetes.io/instance"]
+      value: ks
+- it: runs Envoy without hot restart, draining immediately for the drain time
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainSeconds: 120
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].args
+      value: [-c, /etc/sandbox-gateway/envoy.yaml, --service-node, $(NODE_NAME), --disable-hot-restart, --drain-time-s, "120", --drain-strategy, immediate]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].image
+      value: envoyproxy/envoy:v1.40.2
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext.runAsUser
+      value: 101
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].lifecycle.preStop.exec.command
+      value: [/sandbox-gateway-bin/drainctl, drain, -wait, 120s]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].readinessProbe
+      value:
+        exec:
+          command: [/sandbox-gateway-bin/drainctl, ready]
+        periodSeconds: 1
+        timeoutSeconds: 2
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].lifecycle.preStop.sleep.seconds
+      value: 123
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].lifecycle.preStop.sleep.seconds
+      value: 123
+  - equal:
+      path: spec.template.spec.terminationGracePeriodSeconds
+      value: 135
+- it: sets request migration from a privileged init container
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "sysctl")].command
+      value: [sysctl, -w, net.ipv4.tcp_migrate_req=1]
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "sysctl")].securityContext.privileged
+      value: true
+- it: hands the socket directory to 65532 and Envoy's group
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "dirs")].command[2]
+      value: chown 65532:101 /run/kubescape-sandbox && chmod 0750 /run/kubescape-sandbox && chown 101:101 /run/sandbox-gateway && chmod 0750 /run/sandbox-gateway
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "dirs")].securityContext.capabilities
+      value:
+        drop: [ALL]
+        add: [CHOWN, FOWNER]
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: run
+        hostPath:
+          path: /run/kubescape-sandbox
+          type: DirectoryOrCreate
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: admin
+        emptyDir: {}
+- it: runs the node controller and the processor as 65532 with the socket group and CAP_BPF only
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].securityContext
+      value: &gwsc
+        runAsUser: 65532
+        runAsGroup: 65532
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+          add: [BPF]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext
+      value: *gwsc
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].env
+      content: {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].env
+      content: {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content: {name: bpf, mountPath: /sys/fs/bpf, readOnly: true}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: bpf, mountPath: /sys/fs/bpf, readOnly: true}
+- it: turns the debug servers off and passes the defaults
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      value: [--name-cap=256, --leaf-ttl=1h, --intermediate-ttl=24h, --listener-port=18443, --health-port=18444, --debug-addr=]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      value: [--stale-after=5m, --otlp-endpoint=, --debug-addr=]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].image
+      value: quay.io/kubescape/sandbox-gateway-node-controller:v0.0.1
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].image
+      value: quay.io/kubescape/sandbox-gateway-processor:v0.0.1
+- it: ships the Envoy bootstrap with the admin socket in the pod-private directory
+  template: sandbox-gateway/configmap.yaml
+  asserts:
+  - matchRegex:
+      path: data["envoy.yaml"]
+      pattern: 'pipe: \{ path: /run/sandbox-gateway/envoy-admin.sock'
+- it: fails on Kubernetes older than 1.30
+  template: sandbox-gateway/daemonset.yaml
+  capabilities:
+    majorVersion: 1
+    minorVersion: 29
+  asserts:
+  - failedTemplate:
+      errorPattern: requires Kubernetes 1.30 or later
+- it: renders on Kubernetes 1.30
+  template: sandbox-gateway/daemonset.yaml
+  capabilities:
+    majorVersion: 1
+    minorVersion: 30
+  asserts:
+  - hasDocuments:
+      count: 1
+- it: fails without the admission controller
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    capabilities.admissionController: disable
+  asserts:
+  - failedTemplate:
+      errorPattern: requires capabilities.admissionController
+- it: fails with the initContainer certificate strategy
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    certificates.strategy: initContainer
+  asserts:
+  - failedTemplate:
+      errorPattern: requires certificates.strategy
+- it: fails without a gateway image tag
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.processor.image.tag: ""
+  asserts:
+  - failedTemplate:
+      errorPattern: sandboxGateway.processor.image.tag is required
+- it: fails on a DNS service that is not namespace/name
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.dnsService: kube-dns
+  asserts:
+  - failedTemplate:
+      errorPattern: sandboxGateway.dnsService must be
+- it: matches the snapshot
+  asserts:
+  - matchSnapshot: {}

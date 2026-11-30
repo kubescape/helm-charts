@@ -1,0 +1,150 @@
+suite: Sandbox gateway trust webhook and operator wiring
+capabilities:
+  majorVersion: 1
+  minorVersion: 33
+  apiVersions:
+  - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  capabilities.sandboxGateway: enable
+  sandboxGateway.nodeController.image.tag: v0.0.1
+  sandboxGateway.processor.image.tag: v0.0.1
+  sandboxGateway.drainHelper.image.tag: v0.0.1
+tests:
+- it: renders no webhook by default
+  template: operator/admission-webhook/sandbox-gateway-trust-webhook.yaml
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: names the configuration so it sorts before the mesh injectors
+  template: operator/admission-webhook/sandbox-gateway-trust-webhook.yaml
+  asserts:
+  - isKind:
+      of: MutatingWebhookConfiguration
+  - equal:
+      path: metadata.name
+      value: 0-kubescape-admission-webhook-kubescape-sandbox-gateway-trust
+  # Byte-wise before istio-sidecar-injector* and linkerd-proxy-injector-webhook-config.
+  - matchRegex:
+      path: metadata.name
+      pattern: ^0-
+- it: calls the admission Service on the trust path, never blocking pod creation
+  template: operator/admission-webhook/sandbox-gateway-trust-webhook.yaml
+  asserts:
+  - equal:
+      path: webhooks
+      value:
+      - name: sandbox-gateway-trust.kubescape.io
+        clientConfig:
+          service:
+            name: kubescape-admission-webhook
+            namespace: kubescape
+            path: /mutate/sandbox-gateway-trust
+            port: 443
+          caBundle: bW9jay1jYS1jZXJ0
+        rules:
+        - operations: [CREATE]
+          apiGroups: [""]
+          apiVersions: [v1]
+          resources: [pods]
+          scope: Namespaced
+        namespaceSelector:
+          matchExpressions:
+          - key: kubernetes.io/metadata.name
+            operator: NotIn
+            values: [kubescape, kube-system]
+        failurePolicy: Ignore
+        reinvocationPolicy: IfNeeded
+        sideEffects: None
+        timeoutSeconds: 5
+        admissionReviewVersions: [v1]
+- it: uses the same port and caBundle as the validating webhook
+  set:
+    operator.admissionWebhooks.service.port: 8443
+  asserts:
+  - equal:
+      path: webhooks[0].clientConfig.service.port
+      value: 8443
+    template: operator/admission-webhook/sandbox-gateway-trust-webhook.yaml
+  - equal:
+      path: webhooks[0].clientConfig.service.port
+      value: 8443
+    template: operator/admission-webhook/webhook.yaml
+  - equal:
+      path: webhooks[0].clientConfig.caBundle
+      value: bW9jay1jYS1jZXJ0
+    template: operator/admission-webhook/webhook.yaml
+- it: fails without the admission controller
+  template: operator/admission-webhook/sandbox-gateway-trust-webhook.yaml
+  set:
+    capabilities.admissionController: disable
+  asserts:
+  - failedTemplate:
+      errorPattern: requires capabilities.admissionController
+- it: grants the operator the policy objects and the bundle ConfigMap by name
+  template: operator/clusterrole.yaml
+  set:
+    capabilities.sandboxGateway: enable
+  asserts:
+  - contains:
+      path: rules
+      content:
+        apiGroups: ["kubescape.io"]
+        resources: ["sandboxpolicies", "clustersandboxpolicies"]
+        verbs: ["get", "list", "watch"]
+  - contains:
+      path: rules
+      content:
+        apiGroups: [""]
+        resources: ["configmaps"]
+        resourceNames: ["sandbox-gateway-trust"]
+        verbs: ["get", "list", "watch"]
+  # namespaces are already in the operator's read rule.
+  - contains:
+      path: rules
+      content:
+        apiGroups: [""]
+        resources: ["pods", "nodes", "namespaces", "configmaps", "services"]
+        verbs: ["get", "watch", "list"]
+- it: adds no operator rule for the gateway when disabled
+  template: operator/clusterrole.yaml
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - notContains:
+      path: rules
+      content:
+        apiGroups: ["kubescape.io"]
+        resources: ["sandboxpolicies", "clustersandboxpolicies"]
+        verbs: ["get", "list", "watch"]
+- it: writes the trust webhook block into the operator config
+  template: operator/configmap.yaml
+  set:
+    sandboxGateway.listenerPort: 19443
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"sandboxGateway": \{\s*"trustWebhook": \{\s*"bundleConfigMap": "sandbox-gateway-trust",\s*"bundleKey": "ca.crt",\s*"initImage": "quay.io/kubescape/operator:v[^"]+",\s*"nssInitImage": "",\s*"gatewayPort": 19443\s*\}\s*\}'
+- it: follows the operator image and the trust webhook values
+  template: operator/configmap.yaml
+  set:
+    operator.image.repository: example.com/operator
+    operator.image.tag: dev
+    sandboxGateway.trustWebhook.bundleConfigMap: other-trust
+    sandboxGateway.trustWebhook.bundleKey: roots.pem
+    sandboxGateway.trustWebhook.nssInitImage: example.com/nss:1
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"bundleConfigMap": "other-trust",\s*"bundleKey": "roots.pem",\s*"initImage": "example.com/operator:dev",\s*"nssInitImage": "example.com/nss:1"'
+- it: leaves the operator config without the block when disabled
+  template: operator/configmap.yaml
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - notMatchRegex:
+      path: data["config.json"]
+      pattern: sandboxGateway

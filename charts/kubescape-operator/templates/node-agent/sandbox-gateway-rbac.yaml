@@ -1,0 +1,77 @@
+{{- $components := fromYaml (include "components" .) }}
+{{- if and $components.nodeAgent.enabled (include "sandboxGateway.enabled" .) }}
+{{- $labels := dict "Chart" .Chart "Release" .Release "Values" .Values "app" .Values.nodeAgent.name "tier" .Values.global.namespaceTier }}
+{{- $dnsNamespace := splitList "/" .Values.sandboxGateway.dnsService | first }}
+{{- $dnsName := splitList "/" .Values.sandboxGateway.dnsService | last }}
+# node-agent reads the gateway's rotation state from the trust ConfigMap, and no other ConfigMap through this role.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Values.nodeAgent.name }}-sandbox-gateway-trust
+  namespace: {{ .Values.ksNamespace }}
+  annotations:
+    {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 4 }}
+  labels:
+    {{- include "kubescape-operator.labels" $labels | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["configmaps"]
+  resourceNames: [{{ .Values.sandboxGateway.trustWebhook.bundleConfigMap | quote }}]
+  verbs: ["get", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Values.nodeAgent.name }}-sandbox-gateway-trust
+  namespace: {{ .Values.ksNamespace }}
+  annotations:
+    {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 4 }}
+  labels:
+    {{- include "kubescape-operator.labels" $labels | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ .Values.nodeAgent.name }}
+  namespace: {{ .Values.ksNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Values.nodeAgent.name }}-sandbox-gateway-trust
+---
+# node-agent's DNS feed trusts answers from the cluster DNS Service's address and endpoints.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Values.nodeAgent.name }}-sandbox-gateway-dns
+  namespace: {{ $dnsNamespace }}
+  annotations:
+    {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 4 }}
+  labels:
+    {{- include "kubescape-operator.labels" $labels | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["services"]
+  resourceNames: [{{ $dnsName | quote }}]
+  verbs: ["get"]
+# Listed with the Service's label selector; a list cannot be restricted by name.
+- apiGroups: ["discovery.k8s.io"]
+  resources: ["endpointslices"]
+  verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Values.nodeAgent.name }}-sandbox-gateway-dns
+  namespace: {{ $dnsNamespace }}
+  annotations:
+    {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 4 }}
+  labels:
+    {{- include "kubescape-operator.labels" $labels | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ .Values.nodeAgent.name }}
+  namespace: {{ .Values.ksNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Values.nodeAgent.name }}-sandbox-gateway-dns
+{{- end }}

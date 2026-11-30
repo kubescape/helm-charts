@@ -132,7 +132,7 @@ component may then reach:
 - the HTTPS proxy (`httpsProxyIP`/`httpsProxyPort`) when `global.httpsProxy` is set;
 - what the component needs on top: port 443 for the backend, registries, the Grype database and
   the chart repository (kubescape, kubevuln, operator, synchronizer, auto-updater), the cloud metadata service (kubescape, operator),
-  kubescape, kubevuln and the synchronizer (operator), the synchronizer and the OTLP ports 4317/4318 (node-agent),
+  kubescape, kubevuln and the synchronizer (operator), the synchronizer, the OTLP ports 4317/4318 and, with `capabilities.sandboxGateway`, the gateway health port `sandboxGateway.healthPort` (node-agent),
   grype-offline-db (kubevuln).
 
 When `helm template` or a GitOps tool renders the chart without cluster access, the lookup returns

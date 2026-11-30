@@ -101,6 +101,22 @@ data:
         {{- if $sandboxPolicy.maxOwners }}
         "sandboxPolicyMaxOwners": {{ $sandboxPolicy.maxOwners | int64 }},
         {{- end }}
+        {{- if include "sandboxGateway.enabled" . }}
+        {{- $gw := .Values.sandboxGateway }}
+        "sandboxPolicyGatewayEnabled": true,
+        "sandboxPolicyGatewayListenPort": {{ $gw.listenerPort | int }},
+        "sandboxPolicyGatewayHealthPort": {{ $gw.healthPort | int }},
+        "sandboxPolicyGatewayTrustNamespace": {{ .Values.ksNamespace | toJson }},
+        "sandboxPolicyGatewayProbeInterval": {{ $gw.gate.probeInterval | toJson }},
+        "sandboxPolicyGatewayProbeTimeout": {{ $gw.gate.probeTimeout | toJson }},
+        "sandboxPolicyGatewayHealthyFor": {{ $gw.gate.healthyFor | toJson }},
+        "sandboxPolicyGatewayCertificateMargin": {{ $gw.gate.certificateMargin | toJson }},
+        "sandboxPolicyGatewayDNSService": {{ $gw.dnsService | toJson }},
+        "sandboxPolicyGatewayExemptCIDRs": {{ default list $gw.outboundLimit.exemptCIDRs | toJson }},
+        "sandboxPolicyGatewayProxyNamespace": {{ .Values.ksNamespace | toJson }},
+        "sandboxPolicyGatewayProxyPodSelector": {{ include "sandboxGateway.podSelector" . | toJson }},
+        "sandboxPolicyGatewayProxyAllowedDestinations": {{ include "sandboxGateway.allowedDestinations" . }},
+        {{- end }}
         {{- end }}
         "applicationProfileServiceEnabled": {{ or $configurations.runtimeObservability (eq .Values.capabilities.relevancy "enable") }},
         "prometheusExporterEnabled": {{ eq .Values.nodeAgent.config.prometheusExporter "enable" }},

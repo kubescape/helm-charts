@@ -21,7 +21,8 @@ rendered whether or not any capability is enabled. Installing it enables nothing
 
 `capabilities.sandboxGateway: enable` renders a service account, a cluster role
 and a cluster role binding, all named `sandboxGateway.name` (default
-`sandbox-gateway`). The role holds exactly two rules:
+`sandbox-gateway`), used by the gateway DaemonSet (`docs/features/sandbox-gateway.md`).
+On this kind the role holds exactly two rules:
 
 | Resource | Verbs |
 |---|---|
@@ -29,9 +30,9 @@ and a cluster role binding, all named `sandboxGateway.name` (default
 | `sandboxgatewaynodestatuses/status` | `update` |
 
 The writer creates its node's object, then updates the status subresource. It
-cannot list, watch, patch or delete, and it holds no other permission through
-this role. The capability deploys no workload: the gateway's DaemonSet is added
-later and runs under this account.
+cannot list, watch, patch or delete it. The same role also reads the policy objects,
+pods, namespaces and nodes for the node view; those rules are listed in the
+gateway feature doc.
 
 No other role in the chart names the resource, and none grants a wildcard on the
 `kubescape.io` group, with two things to know:
@@ -45,8 +46,8 @@ No other role in the chart names the resource, and none grants a wildcard on the
 
 ## Checking the exclusivity claim
 
-`tests/sandbox_gateway_rbac_test.yaml` pins the gateway objects exactly (two
-rules, one subject, names follow `sandboxGateway.name`) and renders every other
+`tests/sandbox_gateway_rbac_test.yaml` pins the gateway objects exactly (every
+rule, one subject, names follow `sandboxGateway.name`) and renders every other
 `Role` and `ClusterRole` template of the chart, asserting with a JSONPath filter
 that none lists `sandboxgatewaynodestatuses`. Two controls keep that filter
 honest: it must find the resource in the gateway role and a sibling resource in
