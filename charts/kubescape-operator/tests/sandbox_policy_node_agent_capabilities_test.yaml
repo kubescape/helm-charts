@@ -53,8 +53,26 @@ tests:
           value:
             drop: ["ALL"]
 
-  - it: adds only DAC_READ_SEARCH to the sandbox-policy-enabled node-agent
+  - it: adds no DAC_READ_SEARCH without the fence option
     template: node-agent/daemonset.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
+          content: DAC_READ_SEARCH
+
+  - it: adds only DAC_READ_SEARCH with fenceRetirement
+    template: node-agent/daemonset.yaml
+    release:
+      name: kubescape
+      namespace: kubescape
     capabilities:
       apiVersions:
         - batch/v1
@@ -65,6 +83,9 @@ tests:
       nodeAgent.sbomScanner.enabled: true
       nodeAgent.sandboxPolicy.enabled: true
       nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+      nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: f3-test-enrollment
+      nodeAgent.image.tag: v0.3.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     asserts:
       - equal:
           path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
@@ -81,4 +102,3 @@ tests:
           path: spec.template.spec.containers[?(@.name == "sbom-scanner")].securityContext.capabilities
           value:
             drop: ["ALL"]
-

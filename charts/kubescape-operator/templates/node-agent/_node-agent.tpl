@@ -246,7 +246,8 @@ Parameters:
         - SYS_RESOURCE
         - IPC_LOCK
         - NET_RAW
-        {{- if dig "sandboxPolicy" "enabled" false .Values.nodeAgent }}
+        {{- /* Only the fence GC (open_by_handle_at) needs it, and only a fence build runs it. */}}
+        {{- if or (include "fenceRetirement.enabled" .) (index (fromYaml (include "fenceSelector.config" .)) "enabled") }}
         - DAC_READ_SEARCH
         {{- end }}
     seLinuxOptions:
