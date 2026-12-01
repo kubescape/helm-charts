@@ -324,6 +324,12 @@ kubectl delete ns kubescape
 > The hook succeeds only when every node-agent node reports `Retired` or
 > `NoGraph`; otherwise the uninstall fails and the hook deletes the request
 > (best effort: the request can remain). The hook Job is kept after a failure.
+> The request stays only if that delete itself fails (the hook's `reason` then
+> names the delete error) or the Job is killed before it runs: node-agent keeps
+> retrying a request it can see, so a node that comes back later would still
+> retire. Delete a leftover request at once with
+> `kubectl delete fenceretirement <release-namespace>.<release-name>` if you do
+> not want that.
 >
 > A failed hook does **not** mean the fence is still armed everywhere. Each
 > node-agent retires its node's fence on its own, before it reports `Retired`,
