@@ -1025,6 +1025,21 @@ nodeAgent:
       rootPublicSHA256: ""
       profileSHA256: ""
       enrollmentConfigMap: ""
+    # Caps of the hourly file-write activity counts
+    # (sandboxPolicyFileWriteActivity). Counting is on only for the workloads a
+    # policy with the annotation kubescape.io/file-write-activity: "true"
+    # selects. Each value must be a positive integer; node-agent also refuses
+    # values above 2000 paths, 1000 files and 500 containers. A bad value makes
+    # node-agent warn and use the defaults for all three caps. Memory worst case
+    # (each row in its own directory, ~900 B per row, two live hours): about
+    # 90 MB at the defaults and about 1.8 GB at the maximums.
+    fileWriteActivity:
+      # Most rows of one container in one hour; more paths go to one overflow row.
+      maxPathsPerContainerHour: 200
+      # Distinct files of one directory kept by name; one more folds it to dir/**.
+      maxFilesPerDirectory: 20
+      # Most containers counted in one hour on a node.
+      maxContainersPerHour: 250
 
   name: node-agent
   # GOMEMLIMIT as a fraction of resources.limits.memory. 0.8 = 80%.
