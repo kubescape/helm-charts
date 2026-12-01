@@ -270,17 +270,40 @@ tests:
               memory: 32Mi
             limits:
               memory: 64Mi
-  - it: mounts the ServiceAccount token only in the hook Job (the hook calls the API with it)
+  - it: projects the hook token under a fixed volume name with automount off
     template: node-agent/fence-retirement-hook.yaml
     documentIndex: 5
     asserts:
       - equal:
           path: spec.template.spec.automountServiceAccountToken
-          value: true
-      - notExists:
+          value: false
+      - equal:
           path: spec.template.spec.volumes
-      - notExists:
+          value:
+            - name: fence-hook-token
+              projected:
+                defaultMode: 292
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 3607
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+                  - downwardAPI:
+                      items:
+                        - path: namespace
+                          fieldRef:
+                            apiVersion: v1
+                            fieldPath: metadata.namespace
+      - equal:
           path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: fence-hook-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
       - equal:
           path: spec.template.spec.serviceAccountName
           value: fence-fixture-fence-retire

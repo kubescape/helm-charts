@@ -112,7 +112,10 @@ spec:
         app: {{ $n.account }}
     spec:
       serviceAccountName: {{ $n.account }}
-      automountServiceAccountToken: true
+      {{- /* The API server would inject a volume with a random name (kube-api-access-xxxxx), so the
+             admitted Pod spec digest could never match an enrolled one. Project the same token,
+             CA and namespace explicitly under a fixed name instead. */}}
+      automountServiceAccountToken: false
       restartPolicy: Never
       hostNetwork: false
       hostPID: false
@@ -135,6 +138,25 @@ spec:
       {{- if .Values.imagePullSecrets }}
       {{- include "kubescape-operator.imagePullSecrets" . | nindent 6 }}
       {{- end }}
+      volumes:
+        - name: fence-hook-token
+          projected:
+            defaultMode: 0444
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        apiVersion: v1
+                        fieldPath: metadata.namespace
       containers:
         - name: fence-retire-hook
           image: "{{ .Values.nodeAgent.image.repository }}:{{ .Values.nodeAgent.image.tag }}"
@@ -144,6 +166,10 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          volumeMounts:
+            - name: fence-hook-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
           env:
             - name: {{ $i.hookEnvRequestName }}
               value: {{ $n.request | quote }}
