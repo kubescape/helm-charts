@@ -27,6 +27,7 @@
 {{- fail "configure hostSensorExcludedSensors through nodeAgent.config.hostSensor.excludedSensors, not nodeAgent.config.extra.hostSensorExcludedSensors" }}
 {{- end }}
 {{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+{{- $fileWrite := default dict $sandboxPolicy.fileWriteActivity }}
 {{- if $sandboxPolicy.enabled }}
 {{- $image := toString (default "" $sandboxPolicy.image) }}
 {{- if or (not (trim $image)) (ne (trim $image) $image) }}
@@ -55,7 +56,17 @@
 {{- else if or (lt (float64 $maxOwners) 0.0) (ne (float64 $maxOwners) (float64 (int64 $maxOwners))) }}
 {{- fail "nodeAgent.sandboxPolicy.maxOwners must be a non-negative integer (0 keeps node-agent's default)" }}
 {{- end }}
-{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" }}
+{{- range $name, $max := dict "maxPathsPerContainerHour" 2000 "maxFilesPerDirectory" 1000 "maxContainersPerHour" 500 }}
+{{- if hasKey $fileWrite $name }}
+{{- $v := get $fileWrite $name }}
+{{- if not (or (kindIs "int" $v) (kindIs "int64" $v) (kindIs "float64" $v)) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.fileWriteActivity.%s must be an integer from 1 to %d" $name (int $max)) }}
+{{- else if or (lt (float64 $v) 1.0) (gt (float64 $v) (float64 $max)) (ne (float64 $v) (float64 (int64 $v))) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.fileWriteActivity.%s must be an integer from 1 to %d" $name (int $max)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" "sandboxPolicyFileWriteActivity" }}
 {{- if hasKey (default dict $.Values.nodeAgent.config.extra) $key }}
 {{- fail (printf "configure %s through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.%s" $key $key) }}
 {{- end }}
@@ -100,6 +111,19 @@ data:
         "sandboxPolicyControlRoot": {{ $sandboxPolicy.controlRoot | toJson }},
         {{- if $sandboxPolicy.maxOwners }}
         "sandboxPolicyMaxOwners": {{ $sandboxPolicy.maxOwners | int64 }},
+        {{- end }}
+        {{- if $fileWrite }}
+        "sandboxPolicyFileWriteActivity": {
+          {{- $first := true }}
+          {{- range $name := list "maxPathsPerContainerHour" "maxFilesPerDirectory" "maxContainersPerHour" }}
+          {{- if hasKey $fileWrite $name }}
+          {{- if not (kindIs "invalid" (get $fileWrite $name)) }}
+          {{ if not $first }},{{ end }}"{{ $name }}": {{ get $fileWrite $name | int64 }}
+          {{- $first = false }}
+          {{- end }}
+          {{- end }}
+          {{- end }}
+        },
         {{- end }}
         {{- end }}
         "applicationProfileServiceEnabled": {{ or $configurations.runtimeObservability (eq .Values.capabilities.relevancy "enable") }},

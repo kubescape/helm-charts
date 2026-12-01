@@ -360,3 +360,94 @@ tests:
             apiGroups: ["kubescape.io"]
             resources: ["sandboxpolicynodestatuses/status"]
             verbs: ["update"]
+
+  - it: writes no file-write activity keys by default
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+    asserts:
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: sandboxPolicyFileWriteActivity
+
+  - it: writes only the file-write activity caps that are set
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.fileWriteActivity.maxPathsPerContainerHour: 300
+      nodeAgent.sandboxPolicy.fileWriteActivity.maxContainersPerHour: 100
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyFileWriteActivity": \{\s*"maxPathsPerContainerHour": 300\s*,"maxContainersPerHour": 100\s*\},'
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: maxFilesPerDirectory
+
+  - it: writes all three file-write activity caps
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.fileWriteActivity.maxPathsPerContainerHour: 2000
+      nodeAgent.sandboxPolicy.fileWriteActivity.maxFilesPerDirectory: 1
+      nodeAgent.sandboxPolicy.fileWriteActivity.maxContainersPerHour: 500
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"maxPathsPerContainerHour": 2000\s*,"maxFilesPerDirectory": 1\s*,"maxContainersPerHour": 500'
+
+  - it: writes no file-write activity keys when sandboxPolicy is disabled
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.fileWriteActivity.maxFilesPerDirectory: 5
+    asserts:
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: sandboxPolicyFileWriteActivity
+
+  - it: refuses an out-of-range file-write activity cap
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.fileWriteActivity:
+        maxContainersPerHour: 501
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fileWriteActivity.maxContainersPerHour must be an integer from 1 to 500"
+
+  - it: refuses a zero file-write activity cap
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.fileWriteActivity:
+        maxFilesPerDirectory: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fileWriteActivity.maxFilesPerDirectory must be an integer from 1 to 1000"
