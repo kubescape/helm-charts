@@ -365,6 +365,10 @@ kubectl delete ns kubescape
 > - Never use `--no-hooks` unless a reboot or break-glass follows. Reboot (or
 >   break-glass) before a reinstall, and before shrinking the node-agent
 >   DaemonSet on nodes with Strict workloads.
+> - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true` to declare
+>   that `nodeAgent.image` is the designated exec-fence build; the render fails
+>   without it, because a default image has no retire consumer (every uninstall
+>   would fail after the hook wait).
 > - Set `nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap` to the
 >   node enrollment ConfigMap (key `enrollment.json`); node-agent also mounts the
 >   host directory `/etc/kubescape/fence-retirement` read-only.

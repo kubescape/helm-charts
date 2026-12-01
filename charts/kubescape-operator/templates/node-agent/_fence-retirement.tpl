@@ -72,6 +72,9 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- if ne .Values.ksNamespace .Release.Namespace -}}
     {{- fail "fenceRetirement requires ksNamespace to equal the release namespace" -}}
   {{- end -}}
+  {{- if not (and (kindIs "bool" (index $s "fenceBuild")) (index $s "fenceBuild")) -}}
+    {{- fail "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent" -}}
+  {{- end -}}
   {{- $cm := index $s "enrollmentConfigMap" -}}
   {{- if not (and (kindIs "string" $cm) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" (toString $cm)) (le (len (toString $cm)) 253)) -}}
     {{- fail "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: the name of the node enrollment ConfigMap" -}}

@@ -12,6 +12,7 @@ set:
   nodeAgent.sandboxPolicy.enabled: true
   nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
   nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true
   nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: f3-test-enrollment
   nodeAgent.image.tag: v0.3.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 tests:
@@ -121,6 +122,20 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "fenceRetirement requires a digest-pinned node-agent image: nodeAgent.image.tag must have the form <tag>@sha256:<64 lowercase hex characters>"
+  - it: refuses a node-agent image not declared as a fence build
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent"
+  - it: refuses a non-Boolean fenceBuild
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: "true"
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent"
   - it: refuses a missing enrollment ConfigMap
     template: node-agent/fence-retirement-hook.yaml
     set:
