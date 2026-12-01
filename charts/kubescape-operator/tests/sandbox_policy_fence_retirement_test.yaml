@@ -13,7 +13,7 @@ set:
   nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
   nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
   nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true
-  nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: f3-test-enrollment
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
   nodeAgent.image.tag: v0.3.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 tests:
   - it: renders nothing by default
@@ -38,7 +38,7 @@ tests:
       - equal:
           path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.nodes.x-kubernetes-list-type
           value: map
-  - it: writes the release revision into the dedicated ConfigMap
+  - it: writes the release revision and the fence object digest into the dedicated ConfigMap
     template: node-agent/fence-release-configmap.yaml
     asserts:
       - equal:
@@ -47,6 +47,9 @@ tests:
       - equal:
           path: data.releaseRevision
           value: "3"
+      - equal:
+          path: data.fenceObjectSHA256
+          value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
   - it: renders the hook RBAC at weight -10 and the Job at weight 0
     template: node-agent/fence-retirement-hook.yaml
     asserts:
@@ -136,13 +139,62 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent"
-  - it: refuses a missing enrollment ConfigMap
+  - it: refuses a leftover enrollmentConfigMap with a migration hint
     template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: f3-test-enrollment
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: the designated agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value; nodes whose fence was provisioned from that enrollment need a reboot or replacement (README, Changing the fence object)"
+  - it: accepts an empty enrollmentConfigMap from an older values file
+    template: node-agent/fence-release-configmap.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: ""
     asserts:
+      - hasDocuments:
+          count: 1
+  - it: refuses a missing fence object digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: ""
+    asserts:
       - failedTemplate:
-          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: the name of the node enrollment ConfigMap"
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)"
+  - it: refuses an uppercase fence object digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)"
+  - it: refuses a short fence object digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: fedcba98
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)"
+  - it: refuses a sha256-prefixed fence object digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)"
+  - it: refuses a Boolean acknowledgeNodeCycling
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or the new fenceObjectSHA256 (64 lowercase hex characters), not a Boolean"
+  - it: refuses an acknowledgeNodeCycling that is not a digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: "yes"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or the new fenceObjectSHA256 (64 lowercase hex characters), not a Boolean"
   - it: grants the hook ServiceAccount the OpenShift nonroot-v2 SCC, never privileged
     template: node-agent/fence-retirement-hook.yaml
     set:

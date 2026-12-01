@@ -1,0 +1,196 @@
+suite: Fence retirement pre-upgrade fence object guard
+templates:
+  - node-agent/fence-release-configmap.yaml
+release:
+  name: fence-fixture
+  namespace: kubescape
+  revision: 4
+  upgrade: true
+set:
+  clusterName: x
+  nodeAgent.sandboxPolicy.enabled: true
+  nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+  nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  nodeAgent.image.tag: v0.3.1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+tests:
+  - it: passes when no ConfigMap exists (first install, helm template, client-side dry run)
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data.fenceObjectSHA256
+          value: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  - it: passes when the stored digest is unchanged
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: fence-fixture-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+            fenceObjectSHA256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data.releaseRevision
+          value: "4"
+  - it: refuses a digest change without the acknowledgement
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: fence-fixture-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+            fenceObjectSHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement: the fence object changes (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb). node-agent cannot adopt the fence graph the previous object created, so after this upgrade every exec in a Strict pod is denied on each node until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  - it: refuses a digest change acknowledged for another digest (a stale acknowledgement)
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: fence-fixture-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+            fenceObjectSHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement: the fence object changes (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb). node-agent cannot adopt the fence graph the previous object created, so after this upgrade every exec in a Strict pod is denied on each node until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  - it: passes a digest change acknowledged with the new digest
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: fence-fixture-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+            fenceObjectSHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data.fenceObjectSHA256
+          value: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  - it: treats a ConfigMap without a stored digest (written before this guard) as a change
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: fence-fixture-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement: the fence object changes (unknown (not recorded) -> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb). node-agent cannot adopt the fence graph the previous object created, so after this upgrade every exec in a Strict pod is denied on each node until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  - it: passes a ConfigMap without a stored digest once acknowledged
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: fence-fixture-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: ignores the ConfigMap of another release
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: other-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+            fenceObjectSHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: does not look up anything when fence retirement is off
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: fence-fixture-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+            fenceObjectSHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - hasDocuments:
+          count: 0

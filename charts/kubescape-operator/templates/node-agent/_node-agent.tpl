@@ -160,7 +160,6 @@ Parameters:
 {{- end }}
 {{- end }}
 {{- include "fenceSelector.volumeMounts" . }}
-{{- include "fenceRetirement.agentVolumeMounts" . }}
 {{- if .components.sbomScanner.enabled }}
 - name: sbom-comm
   mountPath: /sbom-comm
@@ -391,7 +390,6 @@ Parameters:
       path: namespaceFilters.json
 {{- end }}
 {{- include "fenceSelector.volumes" . }}
-{{- include "fenceRetirement.agentVolumes" . }}
 {{- if .Values.nodeAgent.volumes }}
 {{ toYaml .Values.nodeAgent.volumes | trim }}
 {{- end }}

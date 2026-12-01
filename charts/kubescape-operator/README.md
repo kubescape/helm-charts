@@ -179,6 +179,72 @@ fields are pruned or rejected.
 The CRDs under `templates/` (the node-agent sensing CRDs, `seccompprofiles`, and
 SandboxPolicy CRDs) are managed by Helm and do upgrade with the release.
 
+### Changing the fence object (exec restart fence)
+
+This applies only with `nodeAgent.sandboxPolicy.fenceRetirement.enabled`, that
+is when node-agent runs the designated exec-fence build. Each node's fence graph
+is created once per boot from the fence object (a BPF ELF) embedded in the
+node-agent image, and a node-agent whose embedded object differs cannot adopt a
+graph created by another object (IG refuses it, `unadoptable-graph`) or replace
+an armed one. There is no side-by-side migration. So when an upgrade changes the
+fence object, from the moment the old node-agent stops on a node (the
+DaemonSet's rolling update), that node's fence stays armed with no owner: every
+exec in a Strict pod there is denied (EPERM), a restarted container of such a
+pod cannot exec its entrypoint and crash-loops, and exec policies report Ready False `ExecFenceOrphaned`, until
+the node reboots or is replaced. A new image does not always change the object;
+an image change with the same object needs nothing.
+
+The chart guards this. `fenceObjectSHA256` (required) declares the object's
+digest; it is stored in the ConfigMap `<release>-fence-release`. An upgrade
+whose `fenceObjectSHA256` differs from the stored one (or the first upgrade of a
+release whose ConfigMap has none stored) fails to render unless
+`nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling` is set to the
+new digest. An acknowledgement of an earlier change therefore never approves a
+later one.
+
+Limits of the guard:
+
+- The chart cannot read the digest from the image: `fenceObjectSHA256` is a
+  declaration, like `fenceBuild`. A wrong value defeats the guard.
+- It reads the live ConfigMap with Helm's `lookup`, which returns nothing under
+  `helm template`, `helm install`/`upgrade --dry-run` (client side) and tools
+  that render with `helm template`, such as Argo CD. There the guard always
+  passes. `helm upgrade --dry-run=server` runs it.
+- `helm rollback` re-applies a stored manifest without rendering, so it is not
+  guarded: a rollback across an object change needs the same node roll.
+- It only knows the digest stored by a release that had
+  `fenceRetirement.enabled`. Turning it on for a cluster that already runs a
+  designated build is not checked against that build's object.
+
+To find the digest: it is the `sha256sum` of
+`gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf` in the inspektor-gadget
+module version that the node-agent image's `go.mod` pins (the
+`kubescape/inspektor-gadget` replace), and the `objectSHA256` that node-agent
+logs with its provisioning outcome and writes into this boot's record
+`/run/kubescape/fence-enrollment-v1/enrollment-<boot_id>.json`. Compare it on
+one test node before a fleet rollout.
+
+**Node-group roll procedure** for an upgrade that changes the fence object:
+
+1. Get the new digest (above) and compare it with the stored one:
+   `kubectl get configmap -n <release-namespace> <release>-fence-release -o jsonpath='{.data.fenceObjectSHA256}'`.
+   If they are equal, upgrade as usual.
+2. Plan capacity to replace (or reboot) every node that runs node-agent, and
+   tell the owners of Strict workloads: between step 3 reaching a node and that
+   node's reboot or replacement, exec in their pods is denied there.
+3. Upgrade with both values set to the new digest:
+   `--set nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256=<new> --set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling=<new>`.
+4. Right away, roll every node group: replace the nodes (for example a managed
+   node group update, or a new node group, then cordon, drain and delete the old
+   nodes), or drain and reboot each node. A reboot clears the bpffs pins and the
+   `/run` record, and the new node-agent provisions a graph from the new object.
+5. Check each node: its exec-policy `SandboxPolicyNodeStatus` no longer reports
+   `ExecFenceOrphaned`, and node-agent logged the provisioning outcome `created`
+   (or `no-op`) with the new `objectSHA256`.
+
+Leaving `acknowledgeNodeCycling` set afterwards is harmless: it matches only that
+digest.
+
 ### SandboxPolicy CRD lifecycle and existing-install adoption
 
 The four SandboxPolicy definitions live in `templates/sandbox-policy-crds/`:
@@ -391,12 +457,22 @@ kubectl delete ns kubescape
 >   that `nodeAgent.image` is the designated exec-fence build; the render fails
 >   without it, because a default image has no retire consumer (every uninstall
 >   would fail after the hook wait).
-> - Set `nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap` to the
->   node enrollment ConfigMap (key `enrollment.json`); node-agent also mounts the
->   host directory `/etc/kubescape/fence-retirement` read-only.
-> - The host directory `/etc/kubescape/fence-retirement` must exist on every
->   node before you enable this: it is a `hostPath` of type `Directory`, so on a
->   node without it node-agent pods stay in `ContainerCreating`.
+> - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256` to the
+>   SHA-256 of the fence object embedded in that image (see
+>   [Changing the fence object](#changing-the-fence-object-exec-restart-fence));
+>   the render fails without it. An upgrade that changes it needs a node roll.
+> - The designated agent provisions its fence node-locally: at every start it
+>   runs `fence-provision` from its own image, which creates this boot's fence
+>   graph and its record under the host's `/run/kubescape/fence-enrollment-v1/`
+>   (or finds them). It uses only the host `/run`, `/sys/fs/bpf` and `/` mounts
+>   node-agent already has. The chart mounts no enrollment ConfigMap and no
+>   `/etc/kubescape/fence-retirement`, and refuses a non-empty
+>   `fenceRetirement.enrollmentConfigMap` (the fleet-wide enrollment is for
+>   qualification only). A refused provisioning never blocks node-agent: its
+>   outcome is logged and added to the exec-policy status. It normally takes
+>   well under a second at each start, at most 85 s, and does not lengthen the
+>   startupProbe's worst case (node-agent's
+>   [Node-local fence provisioning](https://github.com/kubescape/node-agent/blob/main/docs/features/sandbox-policy.md)).
 > - Enable it in one release per cluster only: the `FenceRetirement` CRD is
 >   cluster-scoped and owned by the release that renders it.
 > - Do not disable it with `helm upgrade` while the fence build of node-agent
@@ -422,10 +498,37 @@ kubectl delete ns kubescape
 > and IG's [restart fence README](https://github.com/kubescape/inspektor-gadget/blob/main/gadgets/enforce_exec/restartfence/README.md).
 > These links resolve once those changes merge.
 >
-> **Known limitation (F3):** after break-glass, a reinstall of this chart on
-> that node runs without exec enforcement. Exec policies report
-> `ExecFenceAdoptionRefused` until a new fence graph is provisioned and
-> enrolled for the node, and re-provisioning is not productized.
+> **Re-enabling after break-glass, a reboot or an uninstall.** node-agent (the
+> designated build) provisions a fresh fence graph at its next start, and
+> adopts it, once the node has no `fence-*` entry under
+> `/sys/fs/bpf/kubescape/` and no record for this boot
+> (`/run/kubescape/fence-enrollment-v1/enrollment-<boot_id>.json`): after a
+> reboot, or after the break-glass procedure, which removes both. Removing only
+> the pins is not enough: a record without its graph makes provisioning refuse
+> (`stale-record`) until a reboot.
+>
+> An authorized uninstall leaves each node's retired graph pinned as a
+> tombstone (it denies nothing). A later install's node-agent on the same boot
+> replaces it with a fresh graph (`-reclaim-retired`) only when all of these
+> hold, and otherwise runs without the fence (`Degraded`
+> `ExecFenceRetired,ExecFenceUnavailable`) until a reboot:
+>
+> - (a) no `FenceRetirement` `<release-namespace>.<release-name>` exists (an
+>   API error, such as an unreachable API server, counts as not met);
+> - (b) node-agent's own DaemonSet exists and is not being deleted;
+> - (c) node-agent runs the retirement consumer, so the new install must also
+>   enable `nodeAgent.sandboxPolicy.fenceRetirement`.
+>
+> A request left behind by an uninstall that failed after its hook succeeded
+> blocks (a) for every later install of that release: once no uninstall of the
+> release is in progress, delete it
+> (`kubectl delete fenceretirements.kubescape.io <release-namespace>.<release-name>`)
+> and restart node-agent on the affected nodes. After such a reclaim, the
+> marker `/run/kubescape/fence-enrollment-v1/retired-reclaim-<boot_id>` stays
+> until a reboot, and every later fence creation on that node in the same boot
+> again needs (a)-(c); do not remove it. Without a fresh graph, exec policies
+> are still enforced while node-agent runs, but nothing holds a Strict pod's
+> exec across a node-agent restart.
 >
 > To be able to keep node-agent off one node, prepare the values at install
 > time. Put the `DoesNotExist` entry in the **same** `matchExpressions` term as

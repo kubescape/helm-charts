@@ -24,19 +24,22 @@ hookEnvReleaseRevision: RELEASE_REVISION
 hookCommand: ["/usr/bin/node-agent", "fence-retire-hook"]
 hookUser: 65532
 revisionKey: releaseRevision
+objectKey: fenceObjectSHA256
 daemonSetName: node-agent
 {{- end -}}
 
 {{/*
-Paths the designated agent reads (IG restartfence internal/fenceretire): the projected enrollment
-(designated_enrollment_linux.go projectedEnrollmentPath) and the host authority directory, opened from "/"
-component by component and required to be on a read-only mount (enrollment_anchor_linux.go).
+The designated agent provisions its fence node-locally: it runs /usr/bin/fence-provision from its own image
+before it opens the fence, and the graph's record is per boot on the host /run
+(/run/kubescape/fence-enrollment-v1, IG restartfence NodeEnrollmentDir). It needs only the host /run at /run,
+the host bpffs at /sys/fs/bpf and the host root at /host, which node-agent mounts anyway. The chart mounts no
+enrollment ConfigMap and no /etc/kubescape/fence-retirement: that directory is the fleet-wide qualification
+enrollment, and a node that has both it and a node-local record is refused (IG ReadDesignatedEnrollment).
+
+fenceObjectSHA256 is the SHA-256 of the fence object (ELF) embedded in nodeAgent.image. The chart cannot read it
+from the image: it is a declaration, like fenceBuild. It is stored in <release>-fence-release, and an upgrade
+that changes it renders only when acknowledgeNodeCycling names the new digest (fenceRetirement.objectGuard).
 */}}
-{{- define "fenceRetirement.enrollmentPaths" -}}
-enrollmentDir: /var/run/kubescape-fence-retirement
-enrollmentFile: enrollment.json
-authorityDir: /etc/kubescape/fence-retirement
-{{- end -}}
 
 {{/*
 "true" when fence retirement is enabled and its render-time guards hold, "" when it is
@@ -75,13 +78,20 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- if not (and (kindIs "bool" (index $s "fenceBuild")) (index $s "fenceBuild")) -}}
     {{- fail "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent" -}}
   {{- end -}}
-  {{- $cm := index $s "enrollmentConfigMap" -}}
-  {{- if not (and (kindIs "string" $cm) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" (toString $cm)) (le (len (toString $cm)) 253)) -}}
-    {{- fail "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: the name of the node enrollment ConfigMap" -}}
+  {{- if not (empty (index $s "enrollmentConfigMap")) -}}
+    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: the designated agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value; nodes whose fence was provisioned from that enrollment need a reboot or replacement (README, Changing the fence object)" -}}
+  {{- end -}}
+  {{- $digest := index $s "fenceObjectSHA256" -}}
+  {{- if not (and (kindIs "string" $digest) (regexMatch "^[a-f0-9]{64}$" (toString $digest))) -}}
+    {{- fail "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)" -}}
+  {{- end -}}
+  {{- $ack := index $s "acknowledgeNodeCycling" | default "" -}}
+  {{- if not (and (kindIs "string" $ack) (regexMatch "^([a-f0-9]{64})?$" (toString $ack))) -}}
+    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or the new fenceObjectSHA256 (64 lowercase hex characters), not a Boolean" -}}
   {{- end -}}
   {{- $selector := index $sandbox "fenceSelector" | default dict -}}
   {{- if and (kindIs "map" $selector) (eq (index $selector "enabled") true) -}}
-    {{- fail "fenceRetirement cannot be used with fenceSelector: both mount the fence enrollment paths" -}}
+    {{- fail "fenceRetirement cannot be used with fenceSelector: fenceSelector mounts the fleet-wide fence enrollment, which makes the designated agent refuse its node-local fence record" -}}
   {{- end -}}
   {{- if gt (len .Release.Name) 50 -}}
     {{- fail "fenceRetirement requires a release name of at most 50 characters" -}}
@@ -107,7 +117,6 @@ role: {{ printf "%s-fence-retire" .Release.Name | quote }}
 job: {{ printf "%s-fence-retire" .Release.Name | quote }}
 configMap: {{ printf "%s-fence-release" .Release.Name | quote }}
 daemonSet: {{ $i.daemonSetName | quote }}
-enrollmentConfigMap: {{ .Values.nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap | quote }}
 {{- end -}}
 
 {{/* node-agent env: static per release, so an upgrade does not roll the DaemonSet. */}}
@@ -137,38 +146,31 @@ enrollmentConfigMap: {{ .Values.nodeAgent.sandboxPolicy.fenceRetirement.enrollme
 {{- end }}
 {{- end -}}
 
-{{/* node-agent mounts: the enrollment ConfigMap (projected, read-only) and the host authority directory (read-only). */}}
-{{- define "fenceRetirement.agentVolumeMounts" -}}
-{{- if include "fenceRetirement.enabled" . }}
-{{- $p := fromYaml (include "fenceRetirement.enrollmentPaths" .) }}
-- name: fence-retirement-authority
-  mountPath: {{ $p.authorityDir }}
-  readOnly: true
-- name: fence-retirement-enrollment
-  mountPath: {{ $p.enrollmentDir }}
-  readOnly: true
-{{- end }}
+{{/*
+Pre-upgrade guard of the fence object (owner decision 3, 2026-12-01). A node-agent whose embedded fence object
+differs from the one that created this boot's graph cannot adopt it (IG refuses unadoptable-graph): from the
+moment the old agent stops, every exec in a Strict pod on that node is denied until the node reboots or is
+replaced. So a change of fenceObjectSHA256 against the digest stored in the live <release>-fence-release renders
+only when acknowledgeNodeCycling is the new digest (a stale acknowledgement of an earlier change does not match).
+A live ConfigMap without a valid stored digest (written by a chart before this guard) counts as a change.
+lookup returns nothing under `helm template` and a client-side --dry-run, and on a first install: the guard
+then passes. It does not run on `helm rollback` (no render). Needs .Values and .Release.
+*/}}
+{{- define "fenceRetirement.objectGuard" -}}
+{{- $i := fromYaml (include "fenceRetirement.interface" .) -}}
+{{- $n := fromYaml (include "fenceRetirement.names" .) -}}
+{{- $s := .Values.nodeAgent.sandboxPolicy.fenceRetirement -}}
+{{- $new := toString $s.fenceObjectSHA256 -}}
+{{- $live := lookup "v1" "ConfigMap" .Release.Namespace $n.configMap -}}
+{{- if $live -}}
+  {{- $old := dig "data" $i.objectKey "" $live | toString -}}
+  {{- if ne $old $new -}}
+    {{- if ne (toString (index $s "acknowledgeNodeCycling" | default "")) $new -}}
+      {{- $was := ternary $old "unknown (not recorded)" (regexMatch "^[a-f0-9]{64}$" $old) -}}
+      {{- fail (printf "fenceRetirement: the fence object changes (%s -> %s). node-agent cannot adopt the fence graph the previous object created, so after this upgrade every exec in a Strict pod is denied on each node until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling=%s" $was $new $new) -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
-
-{{- define "fenceRetirement.agentVolumes" -}}
-{{- if include "fenceRetirement.enabled" . }}
-{{- $p := fromYaml (include "fenceRetirement.enrollmentPaths" .) }}
-{{- $n := fromYaml (include "fenceRetirement.names" .) }}
-- name: fence-retirement-authority
-  hostPath:
-    path: {{ $p.authorityDir }}
-    type: Directory
-- name: fence-retirement-enrollment
-  projected:
-    defaultMode: 0440
-    sources:
-      - configMap:
-          name: {{ $n.enrollmentConfigMap | quote }}
-          optional: false
-          items:
-            - key: {{ $p.enrollmentFile }}
-              path: {{ $p.enrollmentFile }}
-{{- end }}
 {{- end -}}
 
 {{/* Hook annotations. The weight -10 identity and RBAC carry hook-succeeded: Helm v3.22.1 deletes them once they completed, also when the weight 0 Job then fails while watched (the failed Job is kept: it has no hook-failed). hook-failed covers their own failure; if the Job cannot even be created they stay, and before-hook-creation replaces them on the next attempt. */}}

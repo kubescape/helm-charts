@@ -1,0 +1,27 @@
+suite: Fence retirement NOTES
+templates:
+  - NOTES.txt
+release:
+  name: fence-fixture
+  namespace: kubescape
+set:
+  clusterName: x
+  nodeAgent.sandboxPolicy.enabled: true
+  nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+  nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+  nodeAgent.image.tag: v0.3.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+tests:
+  - it: names the fence object and the node roll
+    asserts:
+      - matchRegexRaw:
+          pattern: "Fence object: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 \\(stored in fence-fixture-fence-release\\)"
+      - matchRegexRaw:
+          pattern: "roll the node groups \\(README, Changing the fence object\\)"
+  - it: says nothing about the fence when fence retirement is off
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "Fence object"

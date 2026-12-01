@@ -974,8 +974,9 @@ nodeAgent:
     # - read and status-patch rights for node-agent on the one request
     #   <release-namespace>.<release-name>, and FENCE_RETIREMENT_NAME /
     #   FENCE_RELEASE_NAME in the node-agent env;
-    # - ConfigMap <release>-fence-release with the release revision (no checksum
-    #   covers it, so an upgrade does not restart node-agent);
+    # - ConfigMap <release>-fence-release with the release revision and
+    #   fenceObjectSHA256 (no checksum covers it, so an upgrade does not restart
+    #   node-agent);
     # - a pre-delete hook: a transient ServiceAccount + RBAC (weight -10) and an
     #   unprivileged Job (weight 0) that runs `node-agent fence-retire-hook` from
     #   the node-agent image, creates the request and waits until every node-agent
@@ -987,15 +988,18 @@ nodeAgent:
     # (kernelRetired: false does not prove it armed). Inspect the per-node
     # results in the kept hook Job's log (README, Uninstall). Requires
     # sandboxPolicy.enabled, a digest-pinned nodeAgent.image.tag
-    # (<tag>@sha256:<digest>), ksNamespace equal to the release namespace, and
+    # (<tag>@sha256:<digest>), fenceObjectSHA256, ksNamespace equal to the
+    # release namespace, and
     # neither nodeAgent.multipleDaemonSets nor nodeAgent.autoscaler. Run
     # `helm uninstall --timeout 360s` (or longer). See the README (Uninstall) for
     # the operator rules.
-    # enrollmentConfigMap: the ConfigMap (key enrollment.json) with the node
-    # enrollment the designated agent reads; required when enabled. It is mounted
-    # read-only at /var/run/kubescape-fence-retirement, with the host authority
-    # directory /etc/kubescape/fence-retirement (hostPath, read-only).
-    # fenceSelector must stay disabled (both use these paths).
+    # The designated agent provisions its fence node-locally (it runs
+    # /usr/bin/fence-provision from its own image at every start, records the
+    # graph per boot under the host /run/kubescape/fence-enrollment-v1) with the
+    # mounts node-agent has anyway; the chart mounts no enrollment ConfigMap and
+    # no /etc/kubescape/fence-retirement. fenceSelector must stay disabled (it
+    # mounts the fleet-wide enrollment, which makes the agent refuse its
+    # node-local record).
     # resources: the hook container's resources (default: none rendered); set
     # them where a ResourceQuota requires requests or limits, else the hook
     # Job cannot start and the uninstall fails.
@@ -1003,11 +1007,27 @@ nodeAgent:
       enabled: false
       # fenceBuild: must be true when enabled. It declares that nodeAgent.image is
       # the designated exec-fence build of node-agent. A default image has no
-      # retire consumer (every uninstall would fail after the 240 s hook wait) and
-      # the hostPath Directory mount would block node-agent on nodes without
-      # /etc/kubescape/fence-retirement; the render fails without it.
+      # retire consumer (every uninstall would fail after the 240 s hook wait);
+      # the render fails without it.
       fenceBuild: false
-      enrollmentConfigMap: ""
+      # fenceObjectSHA256: required when enabled. The SHA-256 (64 lowercase hex
+      # characters) of the fence object embedded in nodeAgent.image: `sha256sum`
+      # of gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf at the
+      # inspektor-gadget version node-agent's go.mod pins, or the objectSHA256
+      # node-agent logs for its provisioning outcome. The chart cannot check it
+      # against the image. It is stored in <release>-fence-release; see
+      # acknowledgeNodeCycling.
+      fenceObjectSHA256: ""
+      # acknowledgeNodeCycling: empty, or the new fenceObjectSHA256. An upgrade
+      # that changes fenceObjectSHA256 (or the first upgrade of a release whose
+      # <release>-fence-release has none stored) fails to render unless this is
+      # the new digest: node-agent cannot adopt the fence graph of the previous
+      # object, so every exec in a Strict pod is denied on each node until that
+      # node reboots or is replaced. Roll the node groups (README, Changing the
+      # fence object). The guard reads the live ConfigMap with `lookup`, so it
+      # does not run under `helm template`, a client-side --dry-run, Argo CD or
+      # `helm rollback`.
+      acknowledgeNodeCycling: ""
       resources: {}
     # Selector-intent consumer (F3 only; off by default). node-agent verifies each
     # FenceSelectorIntent body: root (owner) key -> root-signed mandate -> scope
