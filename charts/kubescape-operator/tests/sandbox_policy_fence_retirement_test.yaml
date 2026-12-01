@@ -1,0 +1,309 @@
+suite: Fence retirement (authorized uninstall lift)
+templates:
+  - node-agent/fence-retirement-crd.yaml
+  - node-agent/fence-release-configmap.yaml
+  - node-agent/fence-retirement-hook.yaml
+release:
+  name: fence-fixture
+  namespace: kubescape
+  revision: 3
+set:
+  clusterName: x
+  nodeAgent.sandboxPolicy.enabled: true
+  nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+  nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true
+  nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: f3-test-enrollment
+  nodeAgent.image.tag: v0.3.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+tests:
+  - it: renders nothing by default
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders a cluster-scoped CRD without the keep annotation
+    template: node-agent/fence-retirement-crd.yaml
+    asserts:
+      - isKind:
+          of: CustomResourceDefinition
+      - equal:
+          path: spec.scope
+          value: Cluster
+      - notExists:
+          path: metadata.annotations["helm.sh/resource-policy"]
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].rule
+          value: self == oldSelf
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.nodes.x-kubernetes-list-type
+          value: map
+  - it: writes the release revision into the dedicated ConfigMap
+    template: node-agent/fence-release-configmap.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: fence-fixture-fence-release
+      - equal:
+          path: data.releaseRevision
+          value: "3"
+  - it: renders the hook RBAC at weight -10 and the Job at weight 0
+    template: node-agent/fence-retirement-hook.yaml
+    asserts:
+      - hasDocuments:
+          count: 6
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-delete
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-10"
+        documentIndex: 0
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "0"
+        documentIndex: 5
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded,hook-failed
+        documentIndex: 0
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+        documentIndex: 5
+  - it: names the hook ClusterRole with separators no DNS label contains
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - equal:
+          path: metadata.name
+          value: kubescape:fence-fixture:fence-retire-hook
+  - it: runs the hook unprivileged from the node-agent image
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["/usr/bin/node-agent", "fence-retire-hook"]
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.privileged
+          value: false
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 300
+      - equal:
+          path: spec.backoffLimit
+          value: 0
+  - it: refuses the multi-DaemonSet mode
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.multipleDaemonSets.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement cannot be used with nodeAgent.multipleDaemonSets.enabled: the uninstall hook covers only the single node-agent DaemonSet"
+  - it: refuses the autoscaler mode
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement cannot be used with nodeAgent.autoscaler.enabled: the uninstall hook covers only the single node-agent DaemonSet"
+  - it: refuses an image that is not digest-pinned
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.image.tag: v0.3.0
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires a digest-pinned node-agent image: nodeAgent.image.tag must have the form <tag>@sha256:<64 lowercase hex characters>"
+  - it: refuses a node-agent image not declared as a fence build
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent"
+  - it: refuses a non-Boolean fenceBuild
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: "true"
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent"
+  - it: refuses a missing enrollment ConfigMap
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: the name of the node enrollment ConfigMap"
+  - it: grants the hook ServiceAccount the OpenShift nonroot-v2 SCC, never privileged
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      global.openshift.scc.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 7
+      - documentIndex: 6
+        isKind:
+          of: RoleBinding
+      - documentIndex: 6
+        equal:
+          path: metadata.name
+          value: fence-fixture-fence-retire-scc
+      - documentIndex: 6
+        equal:
+          path: metadata.namespace
+          value: kubescape
+      - documentIndex: 6
+        equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: system:openshift:scc:nonroot-v2
+      - documentIndex: 6
+        equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: fence-fixture-fence-retire
+              namespace: kubescape
+      - documentIndex: 6
+        equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-delete
+      - documentIndex: 6
+        equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-10"
+      - documentIndex: 5
+        equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 65532
+  - it: renders no SCC binding without OpenShift SCC support
+    template: node-agent/fence-retirement-hook.yaml
+    asserts:
+      - hasDocuments:
+          count: 6
+      - notEqual:
+          path: kind
+          value: RoleBinding
+        documentIndex: 5
+  - it: renders no hook tolerations by default
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+  - it: inherits the node-agent tolerations
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.tolerations:
+        - key: dedicated
+          operator: Equal
+          value: agents
+          effect: NoSchedule
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: dedicated
+              operator: Equal
+              value: agents
+              effect: NoSchedule
+  - it: falls back to the customScheduling tolerations
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      customScheduling.tolerations:
+        - operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - operator: Exists
+  - it: prefers the node-agent tolerations over customScheduling, as the DaemonSet does
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.tolerations:
+        - key: dedicated
+          operator: Exists
+      customScheduling.tolerations:
+        - operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: dedicated
+              operator: Exists
+  - it: renders no hook container resources by default
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+  - it: renders the hook container resources from values
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 64Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+  - it: projects the hook token under a fixed volume name with automount off
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: fence-hook-token
+              projected:
+                defaultMode: 292
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 3607
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+                  - downwardAPI:
+                      items:
+                        - path: namespace
+                          fieldRef:
+                            apiVersion: v1
+                            fieldPath: metadata.namespace
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: fence-hook-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: fence-fixture-fence-retire

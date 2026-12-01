@@ -968,6 +968,63 @@ nodeAgent:
     # node-agent's default (IG's legacy owner hard cap); node-agent refuses a
     # value above that cap.
     maxOwners: 0
+    # Uninstall lift of the exec restart fence (designated exec-fence build only;
+    # off by default). When enabled, the chart renders:
+    # - the cluster-scoped FenceRetirement CRD (deleted by a successful uninstall);
+    # - read and status-patch rights for node-agent on the one request
+    #   <release-namespace>.<release-name>, and FENCE_RETIREMENT_NAME /
+    #   FENCE_RELEASE_NAME in the node-agent env;
+    # - ConfigMap <release>-fence-release with the release revision (no checksum
+    #   covers it, so an upgrade does not restart node-agent);
+    # - a pre-delete hook: a transient ServiceAccount + RBAC (weight -10) and an
+    #   unprivileged Job (weight 0) that runs `node-agent fence-retire-hook` from
+    #   the node-agent image, creates the request and waits until every node-agent
+    #   node reports Retired or NoGraph.
+    # If the hook fails the uninstall fails, but the fence is not necessarily
+    # still armed: each node retires on its own before it reports Retired, and
+    # retirement is never rolled back, so some or all nodes may already be
+    # retired. A node with Failed or no result is in an unknown state
+    # (kernelRetired: false does not prove it armed). Inspect the per-node
+    # results in the kept hook Job's log (README, Uninstall). Requires
+    # sandboxPolicy.enabled, a digest-pinned nodeAgent.image.tag
+    # (<tag>@sha256:<digest>), ksNamespace equal to the release namespace, and
+    # neither nodeAgent.multipleDaemonSets nor nodeAgent.autoscaler. Run
+    # `helm uninstall --timeout 360s` (or longer). See the README (Uninstall) for
+    # the operator rules.
+    # enrollmentConfigMap: the ConfigMap (key enrollment.json) with the node
+    # enrollment the designated agent reads; required when enabled. It is mounted
+    # read-only at /var/run/kubescape-fence-retirement, with the host authority
+    # directory /etc/kubescape/fence-retirement (hostPath, read-only).
+    # fenceSelector must stay disabled (both use these paths).
+    # resources: the hook container's resources (default: none rendered); set
+    # them where a ResourceQuota requires requests or limits, else the hook
+    # Job cannot start and the uninstall fails.
+    fenceRetirement:
+      enabled: false
+      # fenceBuild: must be true when enabled. It declares that nodeAgent.image is
+      # the designated exec-fence build of node-agent. A default image has no
+      # retire consumer (every uninstall would fail after the 240 s hook wait) and
+      # the hostPath Directory mount would block node-agent on nodes without
+      # /etc/kubescape/fence-retirement; the render fails without it.
+      fenceBuild: false
+      enrollmentConfigMap: ""
+      resources: {}
+    # Selector-intent consumer (F3 only; off by default). node-agent verifies each
+    # FenceSelectorIntent body: root (owner) key -> root-signed mandate -> scope
+    # (its delegate key) -> delegate-signed body, and derives boot_id and the
+    # node itself. Requires the designated agent build with the
+    # fence_selector_publisher tag. Enabling it mounts
+    # /etc/kubescape/fence-retirement read-write (node-agent can write
+    # authority.json: a stated power increase) and the durable reservation
+    # store /var/lib/kubescape/fence-selector (hostPath, survives pod replacement).
+    # profileSHA256 must be re-pinned to the 9-step delegated-lifecycle profile
+    # once signer r4 exists; node-agent refuses its named placeholder.
+    fenceSelector:
+      enabled: false
+      rootPublicEd25519: ""
+      rootPublicSHA256: ""
+      profileSHA256: ""
+      enrollmentConfigMap: ""
 
   name: node-agent
   # GOMEMLIMIT as a fraction of resources.limits.memory. 0.8 = 80%.

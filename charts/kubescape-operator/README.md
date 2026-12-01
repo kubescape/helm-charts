@@ -287,17 +287,166 @@ kubectl get vulnerabilitymanifests -A
 
 ## Uninstall
 
-You can uninstall this helm chart by running the following command:
+> **Sandbox policy exec restart fence (designated fence build only).** If
+> `nodeAgent.sandboxPolicy.enabled` is set and node-agent runs the designated
+> exec-fence build, uninstalling does **not** turn off the exec restart fence
+> on the nodes unless the authorized uninstall lift
+> (`nodeAgent.sandboxPolicy.fenceRetirement.enabled`, below) is enabled and its
+> pre-delete hook succeeds. The default node-agent build never attaches the
+> fence. Without a successful hook (`kubectl delete ns`, deleting the node-agent
+> DaemonSet, `helm uninstall --no-hooks`, or a failed hook, on the nodes it did
+> not retire), every exec in a Strict pod stays denied (EPERM) until an
+> administrator removes the fence on each such node. Setting `sandboxPolicy.enabled: false` does not remove it either.
+>
+> Read the rules below before you uninstall a release that uses
+> `nodeAgent.sandboxPolicy.fenceRetirement`.
+
+You can uninstall this helm chart by running the following command (the
+`--timeout` matters with `nodeAgent.sandboxPolicy.fenceRetirement`; see
+below):
 
 ```shell
-helm uninstall kubescape -n kubescape
+helm uninstall kubescape -n kubescape --timeout 360s
 ```
 
-Then, delete the kubescape namespace:
+Then, once the uninstall succeeded, delete the kubescape namespace:
 
 ```shell
 kubectl delete ns kubescape
 ```
+
+> **Authorized uninstall lift (`nodeAgent.sandboxPolicy.fenceRetirement.enabled`).**
+> `helm uninstall` runs a pre-delete hook: a transient ServiceAccount
+> `<release>-fence-retire` creates the cluster-scoped `FenceRetirement`
+> `<release-namespace>.<release-name>`. Each node-agent checks it against this
+> install (namespace UID, DaemonSet UID, the revision in ConfigMap
+> `<release>-fence-release`), retires its node's fence, and reports per node.
+> The hook succeeds only when every node-agent node reports `Retired` or
+> `NoGraph`; otherwise the uninstall fails and the hook deletes the request
+> (best effort: the request can remain). The hook Job is kept after a failure.
+> The request stays only if that delete itself fails (the hook's `reason` then
+> names the delete error) or the Job is killed after it created the request and
+> before it deleted it (eviction, or the 300 s deadline): node-agent keeps
+> retrying a request it can see, so a node that comes back later would still
+> retire. Delete a leftover request at once with
+> `kubectl delete fenceretirement <release-namespace>.<release-name>` if you do
+> not want that.
+>
+> A failed hook does **not** mean the fence is still armed everywhere. Each
+> node-agent retires its node's fence on its own, before it reports `Retired`,
+> and a retirement is never rolled back. A failed hook (a timeout, a node that
+> refused or failed, a status write that failed after the retirement) can
+> therefore leave some, all or none of the nodes retired. Before retrying or
+> removing the fence by hand, inspect the per-node results. The hook prints
+> them as one JSON line in its log (each node's `phase`, with `Missing` for a
+> node without a result, and `reason`):
+> `kubectl logs -n <release-namespace> job/<release-name>-fence-retire`. If
+> the request still exists,
+> `kubectl get fenceretirement <release-namespace>.<release-name> -o yaml`
+> also lists each node's `kernelRetired`. `Retired` and `NoGraph` are final. A
+> node that reports `Failed` or `Observed`, or that has no result, is in an
+> unknown state: its fence may already be retired. `kernelRetired: true`
+> proves the retirement; `false` does not prove the fence is still armed. The
+> exec-policy `SandboxPolicyNodeStatus` of a node whose node-agent read its
+> retirement back carries the `ExecFenceRetired` Degraded reason. Requirements
+> and operator rules:
+>
+> - Run `helm uninstall --timeout 360s` or longer: the hook Job has a 300 s
+>   deadline, and Helm's default 5 m timeout races it (the uninstall then fails,
+>   possibly after some nodes retired, and must be retried).
+> - Use Helm v3.22.1 or newer (the version the hook ordering was qualified
+>   with). Older Helm versions are unsupported. On v3.22.1, when the hook Job
+>   fails while Helm waits for it, Helm deletes the hook's ServiceAccount and
+>   RBAC (they completed, and carry `hook-succeeded`) and keeps the failed Job
+>   and its log. They stay only when the Job cannot be created at all; the
+>   next attempt then replaces them (`before-hook-creation`).
+> - Grant no `edit` or `admin` (nor `create pods`, `create`/`update secrets`, or
+>   `update configmaps`) in the release namespace to anyone who is not a
+>   cluster admin. Write access to the release namespace is admin-equivalent
+>   for the lift.
+> - Disable the autoupdater, or treat its ServiceAccount as cluster-admin: it
+>   can create the request at any time.
+> - The `operator` and `synchronizer` ServiceAccounts can create workloads and
+>   write ConfigMaps in the release namespace; they, and whoever drives them,
+>   are admin-equivalent for the lift.
+> - Argo CD and Flux may not run `pre-delete` hooks: deleting the application
+>   there can skip the lift, so treat it like `--no-hooks` below.
+> - Known limit: all node-agent pods share one ServiceAccount, so one node-agent
+>   can write another node's status entry on the request. A false `Retired` can
+>   make the uninstall succeed while that node's fence stays armed, so check
+>   each node after the uninstall (an exec in a Strict pod still fails with
+>   EPERM). It cannot lift a fence.
+> - Install and uninstall with the Helm CLI or a Helm-SDK controller (such as
+>   Flux), never from rendered manifests. `helm template` piped to `kubectl apply`, and
+>   Kustomize `helmCharts` without `skipHooks`, are unsupported: the hook Job
+>   would run right after the install, ready nodes would retire their fence
+>   while node-agent runs, and the hook ServiceAccount would keep `create`.
+> - `nodeAgent.sandboxPolicy.fenceSelector` also needs a fence build of
+>   node-agent but has no `fenceBuild` guard yet (deferred): the render does not
+>   check the image.
+> - Never use `--no-hooks` unless a reboot or break-glass follows. Reboot (or
+>   break-glass) before a reinstall, and before shrinking the node-agent
+>   DaemonSet on nodes with Strict workloads.
+> - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true` to declare
+>   that `nodeAgent.image` is the designated exec-fence build; the render fails
+>   without it, because a default image has no retire consumer (every uninstall
+>   would fail after the hook wait).
+> - Set `nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap` to the
+>   node enrollment ConfigMap (key `enrollment.json`); node-agent also mounts the
+>   host directory `/etc/kubescape/fence-retirement` read-only.
+> - The host directory `/etc/kubescape/fence-retirement` must exist on every
+>   node before you enable this: it is a `hostPath` of type `Directory`, so on a
+>   node without it node-agent pods stay in `ContainerCreating`.
+> - Enable it in one release per cluster only: the `FenceRetirement` CRD is
+>   cluster-scoped and owned by the release that renders it.
+> - Do not disable it with `helm upgrade` while the fence build of node-agent
+>   runs: the upgrade removes the CRD, node-agent's rights and the hook, so a
+>   later uninstall leaves the fence armed (then use the removal procedure
+>   below).
+> - `nodeAgent.multipleDaemonSets` and `nodeAgent.autoscaler` are not
+>   supported with it (rendering fails), and `nodeAgent.image.tag` must be
+>   digest-pinned (`<tag>@sha256:<digest>`).
+>
+> Only a render with `nodeAgent.sandboxPolicy.fenceRetirement.enabled` or
+> `nodeAgent.sandboxPolicy.fenceSelector.enabled` adds `CAP_DAC_READ_SEARCH` to
+> node-agent (a plain `sandboxPolicy.enabled` render does not): it opens exact
+> cgroup handles to prove a pod's cgroup is gone before it drops that pod's
+> retained fence state.
+>
+> Removing the fence needs root on the host (where SELinux enforces, in a
+> context that may also write the fence's BPF maps and unlink bpffs pins):
+> keep node-agent off the node, then reboot (recommended), or retire and
+> unpin it when a reboot is impossible. Then delete the node's `SandboxPolicyNodeStatus` objects. The
+> full procedure is in node-agent's
+> [Emergency removal of exec enforcement on a node](https://github.com/kubescape/node-agent/blob/main/docs/features/sandbox-policy.md)
+> and IG's [restart fence README](https://github.com/kubescape/inspektor-gadget/blob/main/gadgets/enforce_exec/restartfence/README.md).
+> These links resolve once those changes merge.
+>
+> **Known limitation (F3):** after break-glass, a reinstall of this chart on
+> that node runs without exec enforcement. Exec policies report
+> `ExecFenceAdoptionRefused` until a new fence graph is provisioned and
+> enrolled for the node, and re-provisioning is not productized.
+>
+> To be able to keep node-agent off one node, prepare the values at install
+> time. Put the `DoesNotExist` entry in the **same** `matchExpressions` term as
+> `kubernetes.io/os`: separate `nodeSelectorTerms` are ORed, so a second term
+> would not exclude anything. Adding the entry later changes the pod template
+> and restarts node-agent on every node. In autoscaler mode, nodes of the
+> default group ignore `nodeAgent.affinity`; use a `NoExecute` taint there.
+>
+> ```yaml
+> nodeAgent:
+>   affinity:
+>     nodeAffinity:
+>       requiredDuringSchedulingIgnoredDuringExecution:
+>         nodeSelectorTerms:
+>           - matchExpressions:
+>               - key: kubernetes.io/os
+>                 operator: In
+>                 values: [linux]
+>               - key: <break-glass-label>
+>                 operator: DoesNotExist
+> ```
 
 ### Adjusting Resource Usage for Your Cluster
 
