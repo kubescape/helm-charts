@@ -85,9 +85,11 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- if not (and (kindIs "string" $digest) (regexMatch "^[a-f0-9]{64}$" (toString $digest))) -}}
     {{- fail "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)" -}}
   {{- end -}}
-  {{- $ack := index $s "acknowledgeNodeCycling" | default "" -}}
+  {{- /* get, not default: default would turn false, 0 or an empty list into "" and let them pass. */ -}}
+  {{- $ack := get $s "acknowledgeNodeCycling" -}}
+  {{- if kindIs "invalid" $ack -}}{{- $ack = "" -}}{{- end -}}
   {{- if not (and (kindIs "string" $ack) (regexMatch "^([a-f0-9]{64})?$" (toString $ack))) -}}
-    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or the new fenceObjectSHA256 (64 lowercase hex characters), not a Boolean" -}}
+    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be a string: empty or the new fenceObjectSHA256 (64 lowercase hex characters)" -}}
   {{- end -}}
   {{- $selector := index $sandbox "fenceSelector" | default dict -}}
   {{- if and (kindIs "map" $selector) (eq (index $selector "enabled") true) -}}
