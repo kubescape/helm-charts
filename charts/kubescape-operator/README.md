@@ -368,6 +368,11 @@ kubectl delete ns kubescape
 > - The `operator` and `synchronizer` ServiceAccounts can create workloads and
 >   write ConfigMaps in the release namespace; they, and whoever drives them,
 >   are admin-equivalent for the lift.
+> - Argo CD and Flux may not run `pre-delete` hooks: deleting the application
+>   there can skip the lift, so treat it like `--no-hooks` below.
+> - Known limit: all node-agent pods share one ServiceAccount, so one node-agent
+>   can write another node's status entry on the request (for example a false
+>   `Retired`). This affects availability of the result only, not the fence.
 > - Never use `--no-hooks` unless a reboot or break-glass follows. Reboot (or
 >   break-glass) before a reinstall, and before shrinking the node-agent
 >   DaemonSet on nodes with Strict workloads.
