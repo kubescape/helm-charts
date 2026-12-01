@@ -325,7 +325,8 @@ kubectl delete ns kubescape
 > `NoGraph`; otherwise the uninstall fails and the hook deletes the request
 > (best effort: the request can remain). The hook Job is kept after a failure.
 > The request stays only if that delete itself fails (the hook's `reason` then
-> names the delete error) or the Job is killed before it runs: node-agent keeps
+> names the delete error) or the Job is killed after it created the request and
+> before it deleted it (eviction, or the 300 s deadline): node-agent keeps
 > retrying a request it can see, so a node that comes back later would still
 > retire. Delete a leftover request at once with
 > `kubectl delete fenceretirement <release-namespace>.<release-name>` if you do
@@ -371,8 +372,18 @@ kubectl delete ns kubescape
 > - Argo CD and Flux may not run `pre-delete` hooks: deleting the application
 >   there can skip the lift, so treat it like `--no-hooks` below.
 > - Known limit: all node-agent pods share one ServiceAccount, so one node-agent
->   can write another node's status entry on the request (for example a false
->   `Retired`). This affects availability of the result only, not the fence.
+>   can write another node's status entry on the request. A false `Retired` can
+>   make the uninstall succeed while that node's fence stays armed, so check
+>   each node after the uninstall (an exec in a Strict pod still fails with
+>   EPERM). It cannot lift a fence.
+> - Install and uninstall with the Helm CLI or a Helm-SDK controller (such as
+>   Flux), never from rendered manifests. `helm template` piped to `kubectl apply`, and
+>   Kustomize `helmCharts` without `skipHooks`, are unsupported: the hook Job
+>   would run right after the install, ready nodes would retire their fence
+>   while node-agent runs, and the hook ServiceAccount would keep `create`.
+> - `nodeAgent.sandboxPolicy.fenceSelector` also needs a fence build of
+>   node-agent but has no `fenceBuild` guard yet (deferred): the render does not
+>   check the image.
 > - Never use `--no-hooks` unless a reboot or break-glass follows. Reboot (or
 >   break-glass) before a reinstall, and before shrinking the node-agent
 >   DaemonSet on nodes with Strict workloads.
@@ -396,8 +407,9 @@ kubectl delete ns kubescape
 >   supported with it (rendering fails), and `nodeAgent.image.tag` must be
 >   digest-pinned (`<tag>@sha256:<digest>`).
 >
-> Any render with `nodeAgent.sandboxPolicy.enabled` (with or without
-> `fenceRetirement`) adds `CAP_DAC_READ_SEARCH` to node-agent: it opens exact
+> Only a render with `nodeAgent.sandboxPolicy.fenceRetirement.enabled` or
+> `nodeAgent.sandboxPolicy.fenceSelector.enabled` adds `CAP_DAC_READ_SEARCH` to
+> node-agent (a plain `sandboxPolicy.enabled` render does not): it opens exact
 > cgroup handles to prove a pod's cgroup is gone before it drops that pod's
 > retained fence state.
 >
