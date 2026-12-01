@@ -270,3 +270,17 @@ tests:
               memory: 32Mi
             limits:
               memory: 64Mi
+  - it: mounts the ServiceAccount token only in the hook Job (the hook calls the API with it)
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+      - notExists:
+          path: spec.template.spec.volumes
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: fence-fixture-fence-retire
