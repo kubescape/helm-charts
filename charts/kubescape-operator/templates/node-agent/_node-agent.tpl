@@ -107,7 +107,7 @@ Parameters:
   value: "true"
 {{- end }}
 - name: AGENT_VERSION
-  value: "{{ .Values.nodeAgent.image.tag }}"
+  value: "{{ .Values.nodeAgent.image.tag | toString | splitList "@" | first }}"
 {{- include "fenceSelector.env" . }}
 {{- include "fenceRetirement.agentEnv" . }}
 {{- if .Values.server }}

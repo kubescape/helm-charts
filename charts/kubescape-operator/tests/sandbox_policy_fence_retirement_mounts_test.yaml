@@ -47,3 +47,24 @@ tests:
           path: spec.template.spec.volumes[?(@.name == "fence-retirement-authority")]
       - notExists:
           path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.name == "fence-retirement-enrollment")]
+
+  - it: strips the image digest from AGENT_VERSION
+    template: node-agent/daemonset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: AGENT_VERSION
+            value: v0.3.0
+
+  - it: keeps a plain tag in AGENT_VERSION
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
+      nodeAgent.image.tag: v0.3.0
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: AGENT_VERSION
+            value: v0.3.0
