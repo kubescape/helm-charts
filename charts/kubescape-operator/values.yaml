@@ -940,10 +940,10 @@ nodeAgent:
   sandboxPolicy:
     enabled: false
     # Image of the per-binding enforce_exec owner gadget (sandboxPolicyImage).
-    # Required when enabled: node-agent refuses to start without it. On the
-    # qualified AL2023 kernels node-agent runs the shared engine from the product
-    # images compiled into node-agent (kubescape/node-agent#1101) and does not
-    # load this image.
+    # Not needed from node-agent v0.3.389 on: it runs the shared exec engine
+    # from the product images compiled into node-agent
+    # (kubescape/node-agent#1101) and does not read this. Required only with a
+    # node-agent release before v0.3.389 (the render fails without it there).
     image: ""
     # Gadget images of the privilege, network and file sections
     # (sandboxPolicyPrivilegeImage, sandboxPolicyNetworkImage,
@@ -958,12 +958,16 @@ nodeAgent:
     # (sandboxPolicyRuntimeHelperExemption). This is the node operator's
     # consent; when false, a Strict privilege section judges the hooks too.
     runtimeHelperExemption: false
-    # containerd socket and the cgroup control root node-agent uses for the
-    # bindings (sandboxPolicyContainerdSocket, sandboxPolicyControlRoot). The
-    # chart requires absolute paths other than "/"; node-agent also requires them
-    # to be canonical (no "..", "." or repeated "/").
+    # containerd socket node-agent uses for the bindings
+    # (sandboxPolicyContainerdSocket), and the legacy cgroup control root
+    # (sandboxPolicyControlRoot). node-agent v0.3.389 and later read no control
+    # root (a set one is only warned about), so it is empty by default; a
+    # release before v0.3.389 requires it (for example
+    # /sys/fs/cgroup/kubescape-sandbox-policy). A set path must be absolute and
+    # not "/"; node-agent also requires paths to be canonical (no "..", "." or
+    # repeated "/").
     containerdSocket: /run/containerd/containerd.sock
-    controlRoot: /sys/fs/cgroup/kubescape-sandbox-policy
+    controlRoot: ""
     # Per-node cap on per-binding owners (sandboxPolicyMaxOwners). 0 keeps
     # node-agent's default (IG's legacy owner hard cap); node-agent refuses a
     # value above that cap.

@@ -40,6 +40,11 @@ the same IG version. The chart's default `nodeAgent.image.tag` is v0.3.389;
 with the fence on, pin it by digest: `nodeAgent.image.tag` must be
 `<tag>@sha256:<digest>`.
 
+**Storage.** node-agent waits for the chart's storage component. On a
+cluster without a default StorageClass (for example plain EKS without the EBS
+CSI driver), its volume claim never binds: install a CSI driver, or set
+`configurations.persistence: disable`.
+
 **Nodes.** Exec enforcement itself (the shared exec engine) and the fence
 have separate requirements. On each node:
 
@@ -113,10 +118,6 @@ nodeAgent:
                 operator: DoesNotExist
   sandboxPolicy:
     enabled: true
-    # Required whenever sandboxPolicy is enabled (the render fails without it).
-    # The shared exec engine runs from node-agent's compiled-in product images
-    # and does not load it.
-    image: ghcr.io/inspektor-gadget/gadget/enforce_exec:latest
     fenceRetirement:
       enabled: true
       fenceObjectSHA256:   # one entry per node architecture (step 1)

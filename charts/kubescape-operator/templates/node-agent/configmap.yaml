@@ -29,14 +29,25 @@
 {{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
 {{- $fileWrites := default dict $sandboxPolicy.fileWriteActivity }}
 {{- if $sandboxPolicy.enabled }}
+{{- /* node-agent v0.3.389 and later run the compiled-in exec product image and read neither sandboxPolicyImage
+     nor sandboxPolicyControlRoot; earlier releases refuse to start without them. A non-version tag counts as
+     current. */}}
+{{- $agentTag := first (splitList "@" (toString .Values.nodeAgent.image.tag)) }}
+{{- $agentVersion := regexFind "^v?[0-9]+\\.[0-9]+\\.[0-9]+" $agentTag }}
+{{- $legacyAgent := and $agentVersion (semverCompare "<0.3.389" $agentVersion) }}
 {{- $image := toString (default "" $sandboxPolicy.image) }}
-{{- if or (not (trim $image)) (ne (trim $image) $image) }}
-{{- fail "nodeAgent.sandboxPolicy.image is required when nodeAgent.sandboxPolicy.enabled is true (node-agent refuses to start without sandboxPolicyImage)" }}
+{{- if ne (trim $image) $image }}
+{{- fail "nodeAgent.sandboxPolicy.image must not have leading or trailing whitespace" }}
+{{- end }}
+{{- if and $legacyAgent (not $image) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.image is required with node-agent %s (releases before v0.3.389 refuse to start without sandboxPolicyImage)" $agentTag) }}
 {{- end }}
 {{- range $name := list "containerdSocket" "controlRoot" }}
 {{- $path := toString (default "" (get $sandboxPolicy $name)) }}
+{{- if or (eq $name "containerdSocket") $legacyAgent (ne $path "") }}
 {{- if or (not (hasPrefix "/" $path)) (eq $path "/") (ne (trim $path) $path) }}
 {{- fail (printf "nodeAgent.sandboxPolicy.%s must be an absolute path other than \"/\", got %q" $name $path) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- range $name := list "privilegeImage" "networkImage" "fileImage" }}
