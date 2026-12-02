@@ -36,7 +36,8 @@ or gadget image: the fence object is a precompiled BPF ELF in
 inspektor-gadget (`gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf`),
 embedded with `go:embed` into both `node-agent` and IG's
 `/usr/bin/fence-provision`, which ship in the same image and are built from
-the same IG version. Pin the image by digest: `nodeAgent.image.tag` must be
+the same IG version. The chart's default `nodeAgent.image.tag` is v0.3.389;
+with the fence on, pin it by digest: `nodeAgent.image.tag` must be
 `<tag>@sha256:<digest>`.
 
 **Nodes.** Exec enforcement itself (the shared exec engine) and the fence
