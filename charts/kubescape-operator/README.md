@@ -199,19 +199,23 @@ pod cannot exec its entrypoint and crash-loops, and exec policies report Ready F
 the node reboots or is replaced. A new image does not always change the object;
 an image change with the same object needs nothing.
 
-The chart guards this. `fenceObjectSHA256` (required) declares the object's
-digest; it is stored in the ConfigMap `<release>-fence-release`. An upgrade
-whose `fenceObjectSHA256` differs from the stored one (or the first upgrade of a
-release whose ConfigMap has none stored) fails to render unless
-`nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling` is set to the
-new digest. An acknowledgement of an earlier change therefore never approves a
-later one.
+The chart guards this. `fenceObjectSHA256` (required) is a map from node
+architecture (`amd64`, `arm64`; each key optional, at least one) to that
+architecture's object digest; each entry is stored in the ConfigMap
+`<release>-fence-release` (`fenceObjectSHA256.<arch>`). An upgrade that changes
+an architecture's digest (or the first upgrade of a release whose ConfigMap has
+none stored for it) fails to render unless
+`nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.<arch>` is set to
+the new digest. An acknowledgement of an earlier change therefore never approves
+a later one, and acknowledging one architecture never approves another. The
+node roll below then covers only that architecture's nodes. node-agent v0.3.389
+has the fence on amd64 only, so set only `amd64` for it.
 
 Limits of the guard:
 
 - The chart cannot read the digest from the image: `fenceObjectSHA256` is a
-  declaration. A wrong value defeats the guard, but node-agent compares it with
-  the object it embeds at start and reports Degraded `ExecFenceObjectMismatch`,
+  declaration. A wrong value defeats the guard, but node-agent compares its own
+  architecture's entry with the object it embeds at start and reports Degraded `ExecFenceObjectMismatch`,
   which also covers Argo CD and `helm rollback`.
 - It reads the live ConfigMap with Helm's `lookup`, which returns nothing under
   `helm template`, `helm install`/`upgrade --dry-run` (client side) and tools
@@ -224,25 +228,28 @@ Limits of the guard:
   hold a graph from an earlier fence build is not checked against that
   build's object.
 
-To find the digest: it is the `sha256sum` of
-`gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf` in the inspektor-gadget
+To find a digest: it is the `sha256sum` of
+`gadgets/enforce_exec/restartfence/bpf/fence_<arch>.elf` in the inspektor-gadget
 module version that the node-agent image's `go.mod` pins (the
 `kubescape/inspektor-gadget` replace), and the `objectSHA256` that node-agent
 logs with its provisioning outcome and writes into this boot's record
 `/run/kubescape/fence-enrollment-v1/enrollment-<boot_id>.json`. Compare it on
-one test node before a fleet rollout. For node-agent v0.3.389 it is
+one test node per architecture before a fleet rollout. For node-agent v0.3.389
+(amd64 only) it is
 `6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89`.
 
 **Node-group roll procedure** for an upgrade that changes the fence object:
 
-1. Get the new digest (above) and compare it with the stored one:
-   `kubectl get configmap -n <release-namespace> <release>-fence-release -o jsonpath='{.data.fenceObjectSHA256}'`.
-   If they are equal, upgrade as usual.
+1. Get the new digest of each architecture (above) and compare it with the
+   stored one:
+   `kubectl get configmap -n <release-namespace> <release>-fence-release -o jsonpath='{.data.fenceObjectSHA256\.amd64}'`
+   (and `\.arm64`). Architectures whose digest is equal need nothing.
 2. Plan capacity to replace (or reboot) every node that runs node-agent, and
    tell the owners of Strict workloads: between step 3 reaching a node and that
    node's reboot or replacement, exec in their pods is denied there.
-3. Upgrade with both values set to the new digest:
-   `--set nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256=<new> --set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling=<new>`.
+3. Upgrade with the changed architecture's digest and its acknowledgement set
+   to the new digest, for example:
+   `--set nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64=<new> --set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.amd64=<new>`.
 4. Right away, roll every node group: replace the nodes (for example a managed
    node group update, or a new node group, then cordon, drain and delete the old
    nodes), or drain and reboot each node. A reboot clears the bpffs pins and the
@@ -465,8 +472,9 @@ kubectl delete ns kubescape
 > - Use node-agent v0.3.389 or later: the render fails for an earlier version
 >   tag, which has no fence (every uninstall would fail after the hook wait).
 >   `fenceRetirement.fenceBuild` is deprecated and ignored.
-> - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256` to the
->   SHA-256 of the fence object embedded in that image (see
+> - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256` to a map
+>   from each node architecture you run to the SHA-256 of the fence object
+>   embedded in that image for it, for example `{amd64: <digest>}` (see
 >   [Changing the fence object](#changing-the-fence-object-exec-restart-fence));
 >   the render fails without it. An upgrade that changes it needs a node roll.
 > - node-agent provisions its fence node-locally: at every start it

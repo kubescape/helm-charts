@@ -1010,26 +1010,34 @@ nodeAgent:
       enabled: false
       # fenceBuild: deprecated and ignored. Every node-agent image from v0.3.389
       # carries the fence; the render checks a version tag instead.
-      # fenceObjectSHA256: required when enabled. The SHA-256 (64 lowercase hex
-      # characters) of the fence object embedded in nodeAgent.image: `sha256sum`
-      # of gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf at the
+      # fenceObjectSHA256: required when enabled. A map from node architecture
+      # (amd64, arm64) to the SHA-256 (64 lowercase hex characters) of the fence
+      # object embedded in nodeAgent.image for that architecture: `sha256sum` of
+      # gadgets/enforce_exec/restartfence/bpf/fence_<arch>.elf at the
       # inspektor-gadget version node-agent's go.mod pins, or the objectSHA256
-      # node-agent logs for its provisioning outcome. The chart cannot check it
-      # against the image; node-agent compares it with its own at start and
-      # reports Degraded ExecFenceObjectMismatch when they differ. For v0.3.389:
-      # 6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89. It is stored in <release>-fence-release; see
-      # acknowledgeNodeCycling.
-      fenceObjectSHA256: ""
-      # acknowledgeNodeCycling: empty, or the new fenceObjectSHA256. An upgrade
-      # that changes fenceObjectSHA256 (or the first upgrade of a release whose
-      # <release>-fence-release has none stored) fails to render unless this is
-      # the new digest: node-agent cannot adopt the fence graph of the previous
-      # object, so every exec in a Strict pod is denied on each node until that
-      # node reboots or is replaced. Roll the node groups (README, Changing the
-      # fence object). The guard reads the live ConfigMap with `lookup`, so it
-      # does not run under `helm template`, a client-side --dry-run, Argo CD or
+      # node-agent logs for its provisioning outcome. Each key is optional; set
+      # the ones your nodes use. The chart cannot check them against the image;
+      # node-agent compares its own architecture's entry with its object at
+      # start and reports Degraded ExecFenceObjectMismatch when they differ.
+      # node-agent v0.3.389 has the fence on amd64 only:
+      #   fenceObjectSHA256:
+      #     amd64: 6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89
+      # Rendered as FENCE_OBJECT_SHA256_<ARCH>, plus FENCE_OBJECT_SHA256 (the
+      # amd64 entry) for v0.3.389, which reads only that name. Stored per
+      # architecture in <release>-fence-release; see acknowledgeNodeCycling.
+      fenceObjectSHA256: {}
+      # acknowledgeNodeCycling: empty, or a map from architecture to that
+      # architecture's new fenceObjectSHA256. An upgrade that changes an
+      # architecture's digest (or the first upgrade of a release whose
+      # <release>-fence-release has none stored for it) fails to render unless
+      # this maps that architecture to the new digest: node-agent cannot adopt
+      # the fence graph of the previous object, so every exec in a Strict pod is
+      # denied on each node of that architecture until it reboots or is
+      # replaced. Roll those node groups (README, Changing the fence object).
+      # The guard reads the live ConfigMap with `lookup`, so it does not run
+      # under `helm template`, a client-side --dry-run, Argo CD or
       # `helm rollback`.
-      acknowledgeNodeCycling: ""
+      acknowledgeNodeCycling: {}
       resources: {}
     # Selector-intent consumer (F3 only; off by default). node-agent verifies each
     # FenceSelectorIntent body: root (owner) key -> root-signed mandate -> scope

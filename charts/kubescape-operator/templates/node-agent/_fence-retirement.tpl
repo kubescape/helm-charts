@@ -18,6 +18,8 @@ Every name node-agent must agree on is here, in one place.
 agentEnvRequestName: FENCE_RETIREMENT_NAME
 agentEnvReleaseName: FENCE_RELEASE_NAME
 agentEnvObjectSHA256: FENCE_OBJECT_SHA256
+agentEnvObjectSHA256Prefix: FENCE_OBJECT_SHA256_
+fenceArches: [amd64, arm64]
 agentEnvFenceGate: EXEC_RESTART_FENCE
 hookEnvRequestName: FENCE_RETIREMENT_NAME
 hookEnvReleaseName: FENCE_RELEASE_NAME
@@ -27,6 +29,7 @@ hookCommand: ["/usr/bin/node-agent", "fence-retire-hook"]
 hookUser: 65532
 revisionKey: releaseRevision
 objectKey: fenceObjectSHA256
+objectKeyPrefix: fenceObjectSHA256.
 daemonSetName: node-agent
 {{- end -}}
 
@@ -38,11 +41,30 @@ the host bpffs at /sys/fs/bpf and the host root at /host, which node-agent mount
 enrollment ConfigMap and no /etc/kubescape/fence-retirement: that directory is the fleet-wide qualification
 enrollment, and this chart's node-local provisioning does not use it.
 
-fenceObjectSHA256 is the SHA-256 of the fence object (ELF) embedded in nodeAgent.image. The chart cannot read it
+fenceObjectSHA256 maps each node architecture (amd64, arm64) to the SHA-256 of the fence object (ELF) embedded
+in nodeAgent.image for that architecture; each key is optional, at least one is required. The chart cannot read it
 from the image: it is a declaration (node-agent compares it with the object it embeds at start and reports
 ExecFenceObjectMismatch). It is stored in <release>-fence-release, and an upgrade
-that changes it renders only when acknowledgeNodeCycling names the new digest (fenceRetirement.objectGuard).
+that changes an architecture's digest renders only when acknowledgeNodeCycling maps that architecture to the new
+digest (fenceRetirement.objectGuard).
 */}}
+
+{{/*
+fenceObjectSHA256 as YAML without null entries (helm --set <arch>=null unsets one). A value that is not a map is
+passed through unchanged as "invalid: true" so that fenceRetirement.enabled refuses it.
+*/}}
+{{- define "fenceRetirement.digests" -}}
+{{- $raw := .Values.nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256 -}}
+{{- if kindIs "map" $raw -}}
+{{- $d := dict -}}
+{{- range $arch, $digest := $raw -}}
+{{- if not (kindIs "invalid" $digest) -}}{{- $_ := set $d $arch $digest -}}{{- end -}}
+{{- end -}}
+{{- toYaml $d -}}
+{{- else -}}
+invalid: true
+{{- end -}}
+{{- end -}}
 
 {{/*
 "true" when fence retirement is enabled and its render-time guards hold, "" when it is
@@ -83,15 +105,29 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- if not (empty (index $s "enrollmentConfigMap")) -}}
     {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: node-agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value. On each node provisioned from that enrollment, remove (or archive) the host directory /etc/kubescape/fence-retirement and then reboot, or replace the node: node-local provisioning refuses (fleet-managed) while that directory exists (README, Changing the fence object)" -}}
   {{- end -}}
-  {{- $digest := index $s "fenceObjectSHA256" -}}
-  {{- if not (and (kindIs "string" $digest) (regexMatch "^[a-f0-9]{64}$" (toString $digest))) -}}
-    {{- fail "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)" -}}
+  {{- $digests := fromYaml (include "fenceRetirement.digests" .) -}}
+  {{- if or (hasKey $digests "invalid") (eq (len $digests) 0) -}}
+    {{- fail "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: a map from node architecture (amd64, arm64) to the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image for it, for example {amd64: <digest>} (README, Changing the fence object)" -}}
+  {{- end -}}
+  {{- range $arch, $digest := $digests -}}
+    {{- if not (has $arch $i.fenceArches) -}}
+      {{- fail (printf "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: unknown architecture %q (amd64, arm64)" $arch) -}}
+    {{- end -}}
+    {{- if not (and (kindIs "string" $digest) (regexMatch "^[a-f0-9]{64}$" (toString $digest))) -}}
+      {{- fail (printf "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.%s must be the SHA-256 (64 lowercase hex characters) of the %s fence object embedded in nodeAgent.image (README, Changing the fence object)" $arch $arch) -}}
+    {{- end -}}
   {{- end -}}
   {{- /* get, not default: default would turn false, 0 or an empty list into "" and let them pass. */ -}}
   {{- $ack := get $s "acknowledgeNodeCycling" -}}
-  {{- if kindIs "invalid" $ack -}}{{- $ack = "" -}}{{- end -}}
-  {{- if not (and (kindIs "string" $ack) (regexMatch "^([a-f0-9]{64})?$" (toString $ack))) -}}
-    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be a string: empty or the new fenceObjectSHA256 (64 lowercase hex characters)" -}}
+  {{- if or (kindIs "invalid" $ack) (and (kindIs "string" $ack) (eq $ack "")) -}}{{- $ack = dict -}}{{- end -}}
+  {{- if not (kindIs "map" $ack) -}}
+    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)" -}}
+  {{- end -}}
+  {{- range $arch, $digest := $ack -}}
+    {{- if kindIs "invalid" $digest -}}{{- continue -}}{{- end -}}
+    {{- if not (and (has $arch $i.fenceArches) (kindIs "string" $digest) (regexMatch "^[a-f0-9]{64}$" (toString $digest))) -}}
+      {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)" -}}
+    {{- end -}}
   {{- end -}}
   {{- $selector := index $sandbox "fenceSelector" | default dict -}}
   {{- if and (kindIs "map" $selector) (eq (index $selector "enabled") true) -}}
@@ -130,9 +166,11 @@ daemonSet: {{ $i.daemonSetName | quote }}
 {{- end -}}
 
 {{/*
-node-agent env. The request and release names are static per release. FENCE_OBJECT_SHA256 changes only with
-fenceObjectSHA256, that is with a new nodeAgent.image, which rolls the DaemonSet anyway; node-agent compares it
-with the fence object it embeds and reports a mismatch.
+node-agent env. The request and release names are static per release. FENCE_OBJECT_SHA256_<ARCH> (one per
+fenceObjectSHA256 entry) changes only with fenceObjectSHA256, that is with a new nodeAgent.image, which rolls the
+DaemonSet anyway; node-agent compares its own architecture's entry with the fence object it embeds. The scalar
+FENCE_OBJECT_SHA256 (the amd64 entry) is for node-agent v0.3.389, which reads only that name; it goes once the chart
+requires a node-agent that reads the per-architecture names.
 */}}
 {{- define "fenceRetirement.agentEnv" -}}
 {{- if include "fenceRetirement.enabled" . }}
@@ -142,8 +180,17 @@ with the fence object it embeds and reports a mismatch.
   value: {{ $n.request | quote }}
 - name: {{ $i.agentEnvReleaseName }}
   value: {{ $n.release | quote }}
+{{- $digests := fromYaml (include "fenceRetirement.digests" .) }}
+{{- range $arch := $i.fenceArches }}
+{{- if hasKey $digests $arch }}
+- name: {{ printf "%s%s" $i.agentEnvObjectSHA256Prefix (upper $arch) }}
+  value: {{ index $digests $arch | quote }}
+{{- end }}
+{{- end }}
+{{- if hasKey $digests "amd64" }}
 - name: {{ $i.agentEnvObjectSHA256 }}
-  value: {{ .Values.nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256 | quote }}
+  value: {{ index $digests "amd64" | quote }}
+{{- end }}
 - name: {{ $i.agentEnvFenceGate }}
   value: "enabled"
 {{- end }}
@@ -178,14 +225,25 @@ then passes. It does not run on `helm rollback` (no render). Needs .Values and .
 {{- $i := fromYaml (include "fenceRetirement.interface" .) -}}
 {{- $n := fromYaml (include "fenceRetirement.names" .) -}}
 {{- $s := .Values.nodeAgent.sandboxPolicy.fenceRetirement -}}
-{{- $new := toString $s.fenceObjectSHA256 -}}
+{{- $ack := get $s "acknowledgeNodeCycling" -}}
+{{- if not (kindIs "map" $ack) -}}{{- $ack = dict -}}{{- end -}}
+{{- $digests := fromYaml (include "fenceRetirement.digests" .) -}}
 {{- $live := lookup "v1" "ConfigMap" .Release.Namespace $n.configMap -}}
 {{- if $live -}}
-  {{- $old := dig "data" $i.objectKey "" $live | toString -}}
-  {{- if ne $old $new -}}
-    {{- if ne (toString (index $s "acknowledgeNodeCycling" | default "")) $new -}}
-      {{- $was := ternary $old "unknown (not recorded)" (regexMatch "^[a-f0-9]{64}$" $old) -}}
-      {{- fail (printf "fenceRetirement: the fence object changes (%s -> %s). node-agent cannot adopt the fence graph the previous object created, so after this upgrade every exec in a Strict pod is denied on each node until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling=%s" $was $new $new) -}}
+  {{- range $arch := $i.fenceArches -}}
+    {{- if hasKey $digests $arch -}}
+      {{- $new := index $digests $arch | toString -}}
+      {{- $old := dig "data" (printf "%s%s" $i.objectKeyPrefix $arch) "" $live | toString -}}
+      {{- /* A release from before the per-architecture map stored one amd64 digest under objectKey. */ -}}
+      {{- if and (eq $old "") (eq $arch "amd64") -}}
+        {{- $old = dig "data" $i.objectKey "" $live | toString -}}
+      {{- end -}}
+      {{- if ne $old $new -}}
+        {{- if ne (toString (get $ack $arch)) $new -}}
+          {{- $was := ternary $old "unknown (not recorded)" (regexMatch "^[a-f0-9]{64}$" $old) -}}
+          {{- fail (printf "fenceRetirement: the %s fence object changes (%s -> %s). node-agent cannot adopt the fence graph the previous object created, so after this upgrade every exec in a Strict pod is denied on each %s node until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.%s=%s" $arch $was $new $arch $arch $new) -}}
+        {{- end -}}
+      {{- end -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}

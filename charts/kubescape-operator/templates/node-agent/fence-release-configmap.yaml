@@ -15,5 +15,10 @@ metadata:
     {{- include "kubescape-operator.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "app" .Values.nodeAgent.name "tier" .Values.global.namespaceTier) | nindent 4 }}
 data:
   {{ $i.revisionKey }}: {{ .Release.Revision | quote }}
-  {{ $i.objectKey }}: {{ .Values.nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256 | quote }}
+  {{- $digests := fromYaml (include "fenceRetirement.digests" .) }}
+  {{- range $arch := $i.fenceArches }}
+  {{- if hasKey $digests $arch }}
+  {{ printf "%s%s" $i.objectKeyPrefix $arch }}: {{ index $digests $arch | quote }}
+  {{- end }}
+  {{- end }}
 {{- end }}

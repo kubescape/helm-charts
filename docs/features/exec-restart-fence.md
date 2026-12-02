@@ -67,7 +67,8 @@ runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
 - One release per cluster enables it: the `FenceRetirement` CRD is
   cluster-scoped.
 - The render fails (safely) unless: `nodeAgent.image.tag` is digest-pinned
-  (and, if it is a version tag, v0.3.389 or later), `fenceObjectSHA256` is set, `ksNamespace` equals the
+  (and, if it is a version tag, v0.3.389 or later), `fenceObjectSHA256` has at
+  least one architecture entry, `ksNamespace` equals the
   release namespace, the release name is at most 50 characters,
   `nodeAgent.sandboxPolicy.fenceSelector` is off, and neither
   `nodeAgent.multipleDaemonSets` nor `nodeAgent.autoscaler` is used.
@@ -82,10 +83,11 @@ runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
 
 ## 2. Install
 
-1. Get the fence object digest of the image: the `sha256sum` of
-   `gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf` in the
-   inspektor-gadget version the image's `go.mod` pins (the
-   `kubescape/inspektor-gadget` replace). For v0.3.389 it is
+1. Get the fence object digest of the image for each node architecture you
+   run: the `sha256sum` of `gadgets/enforce_exec/restartfence/bpf/fence_<arch>.elf`
+   in the inspektor-gadget version the image's `go.mod` pins (the
+   `kubescape/inspektor-gadget` replace). v0.3.389 has the fence on amd64
+   only; its amd64 digest is
    `6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89`.
 2. Prepare break-glass now: an exclusion label in node-agent's affinity lets
    you keep node-agent off a single node later. Adding it after install
@@ -117,7 +119,8 @@ nodeAgent:
     image: ghcr.io/inspektor-gadget/gadget/enforce_exec:latest
     fenceRetirement:
       enabled: true
-      fenceObjectSHA256: 6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89   # step 1
+      fenceObjectSHA256:   # one entry per node architecture (step 1)
+        amd64: 6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89
 ```
 
 The chart then renders the `FenceRetirement` CRD, the uninstall hook and the
@@ -189,7 +192,7 @@ the node, or replace it.
    | `Degraded` `ExecFenceUnavailable` | no fence (unsupported node, or not provisioned); exec policies enforced only while node-agent runs |
    | `Degraded` `ExecFenceRetired` | the fence was retired (uninstall or break-glass); see 7 |
    | Ready False `ExecFenceOrphaned` | a leftover graph that node-agent cannot adopt may still deny exec in Strict pods; reboot the node (or break-glass) |
-   | `Degraded` `ExecFenceObjectMismatch` | `fenceObjectSHA256` does not match the fence object in this node-agent image, so the upgrade guard did not protect this upgrade; set it to the image's digest. If only `fence-provision`'s object differs, the image itself is inconsistent: deploy an image whose binaries share one inspektor-gadget version |
+   | `Degraded` `ExecFenceObjectMismatch` | the node's architecture entry in `fenceObjectSHA256` does not match the fence object in this node-agent image, so the upgrade guard did not protect this upgrade; set it to the image's digest. If only `fence-provision`'s object differs, the image itself is inconsistent: deploy an image whose binaries share one inspektor-gadget version |
    | Ready False `AgentStopping` / `AgentStoppingUnconfirmed` | node-agent stopped; its last report, nothing is checked while it is down |
 
 3. Optional drill, on a test node only and after checks 1 and 2 pass, because
@@ -206,8 +209,10 @@ An upgrade that keeps the same fence object needs nothing special. An upgrade
 that **changes** the fence object makes every node's fence unadoptable: from
 the moment the old node-agent stops on a node until that node reboots or is
 replaced, every exec in its Strict pods is denied and exec policies report
-`ExecFenceOrphaned`. The chart blocks such an upgrade unless
-`fenceRetirement.acknowledgeNodeCycling` equals the new `fenceObjectSHA256`.
+`ExecFenceOrphaned`. The fence object is per architecture: the chart blocks
+an upgrade that changes an architecture's `fenceObjectSHA256` entry unless
+`fenceRetirement.acknowledgeNodeCycling.<arch>` equals the new digest, and
+only that architecture's nodes need the roll.
 Follow the 5-step node roll in the chart README, "Changing the fence object
 (exec restart fence)". The guard does not run under `helm template`,
 client-side `--dry-run`, Argo CD or `helm rollback`; use

@@ -12,7 +12,7 @@ set:
   nodeAgent.sandboxPolicy.enabled: true
   nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
   nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
-  nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
   nodeAgent.image.tag: v0.3.389@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 tests:
   - it: renders nothing by default
@@ -47,7 +47,7 @@ tests:
           path: data.releaseRevision
           value: "3"
       - equal:
-          path: data.fenceObjectSHA256
+          path: data["fenceObjectSHA256.amd64"]
           value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
   - it: renders the hook RBAC at weight -10 and the Job at weight 0
     template: node-agent/fence-retirement-hook.yaml
@@ -173,62 +173,104 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
-  - it: refuses a missing fence object digest
+  - it: refuses a missing fence object digest map
     template: node-agent/fence-retirement-hook.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: ""
     asserts:
       - failedTemplate:
-          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)"
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: a map from node architecture (amd64, arm64) to the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image for it, for example {amd64: <digest>} (README, Changing the fence object)"
+  - it: refuses a scalar fence object digest (it must be per architecture)
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: a map from node architecture (amd64, arm64) to the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image for it, for example {amd64: <digest>} (README, Changing the fence object)"
+  - it: refuses an unknown architecture
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.riscv64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: unknown architecture \"riscv64\" (amd64, arm64)"
+  - it: refuses an empty architecture digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64 must be the SHA-256 (64 lowercase hex characters) of the amd64 fence object embedded in nodeAgent.image (README, Changing the fence object)"
   - it: refuses an uppercase fence object digest
     template: node-agent/fence-retirement-hook.yaml
     set:
-      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210
     asserts:
       - failedTemplate:
-          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)"
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64 must be the SHA-256 (64 lowercase hex characters) of the amd64 fence object embedded in nodeAgent.image (README, Changing the fence object)"
   - it: refuses a short fence object digest
     template: node-agent/fence-retirement-hook.yaml
     set:
-      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: fedcba98
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: fedcba98
     asserts:
       - failedTemplate:
-          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)"
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64 must be the SHA-256 (64 lowercase hex characters) of the amd64 fence object embedded in nodeAgent.image (README, Changing the fence object)"
   - it: refuses a sha256-prefixed fence object digest
     template: node-agent/fence-retirement-hook.yaml
     set:
-      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
     asserts:
       - failedTemplate:
-          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image (README, Changing the fence object)"
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64 must be the SHA-256 (64 lowercase hex characters) of the amd64 fence object embedded in nodeAgent.image (README, Changing the fence object)"
   - it: refuses a Boolean acknowledgeNodeCycling
     template: node-agent/fence-retirement-hook.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: true
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be a string: empty or the new fenceObjectSHA256 (64 lowercase hex characters)"
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
   - it: refuses a false acknowledgeNodeCycling
     template: node-agent/fence-retirement-hook.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: false
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be a string: empty or the new fenceObjectSHA256 (64 lowercase hex characters)"
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
   - it: refuses a numeric zero acknowledgeNodeCycling
     template: node-agent/fence-retirement-hook.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: 0
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be a string: empty or the new fenceObjectSHA256 (64 lowercase hex characters)"
-  - it: refuses an acknowledgeNodeCycling that is not a digest
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: refuses a scalar acknowledgeNodeCycling digest (it must be per architecture)
     template: node-agent/fence-retirement-hook.yaml
     set:
-      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: "yes"
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be a string: empty or the new fenceObjectSHA256 (64 lowercase hex characters)"
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: refuses an acknowledgeNodeCycling entry that is not a digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.amd64: "yes"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: refuses an acknowledgeNodeCycling for an unknown architecture
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.riscv64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: accepts an empty acknowledgeNodeCycling string from an older values file
+    template: node-agent/fence-release-configmap.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: ""
+    asserts:
+      - hasDocuments:
+          count: 1
   - it: grants the hook ServiceAccount the OpenShift nonroot-v2 SCC, never privileged
     template: node-agent/fence-retirement-hook.yaml
     set:
