@@ -308,3 +308,49 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+  - it: refuses removing a stored architecture without its acknowledgement
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: fence-fixture-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+            fenceObjectSHA256.amd64: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+            fenceObjectSHA256.arm64: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement: the arm64 entry of fenceObjectSHA256 is removed (stored cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc). node-agent on arm64 nodes then runs without the fence, so a fence graph armed there stays without an owner and denies every exec in a Strict pod until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.arm64=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc (the removed digest)"
+  - it: passes removing a stored architecture acknowledged with the removed digest
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.arm64: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    kubernetesProvider:
+      scheme:
+        "v1/ConfigMap":
+          gvr:
+            version: v1
+            resource: configmaps
+          namespaced: true
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: fence-fixture-fence-release
+            namespace: kubescape
+          data:
+            releaseRevision: "3"
+            fenceObjectSHA256.amd64: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+            fenceObjectSHA256.arm64: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notExists:
+          path: data["fenceObjectSHA256.arm64"]

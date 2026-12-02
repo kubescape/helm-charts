@@ -244,6 +244,15 @@ then passes. It does not run on `helm rollback` (no render). Needs .Values and .
           {{- fail (printf "fenceRetirement: the %s fence object changes (%s -> %s). node-agent cannot adopt the fence graph the previous object created, so after this upgrade every exec in a Strict pod is denied on each %s node until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.%s=%s" $arch $was $new $arch $arch $new) -}}
         {{- end -}}
       {{- end -}}
+    {{- else -}}
+      {{- /* Removing a stored architecture leaves its nodes' graphs without an owner. */ -}}
+      {{- $old := dig "data" (printf "%s%s" $i.objectKeyPrefix $arch) "" $live | toString -}}
+      {{- if and (eq $old "") (eq $arch "amd64") -}}
+        {{- $old = dig "data" $i.objectKey "" $live | toString -}}
+      {{- end -}}
+      {{- if and (regexMatch "^[a-f0-9]{64}$" $old) (ne (toString (get $ack $arch)) $old) -}}
+        {{- fail (printf "fenceRetirement: the %s entry of fenceObjectSHA256 is removed (stored %s). node-agent on %s nodes then runs without the fence, so a fence graph armed there stays without an owner and denies every exec in a Strict pod until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.%s=%s (the removed digest)" $arch $old $arch $arch $old) -}}
+      {{- end -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}

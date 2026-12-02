@@ -208,7 +208,11 @@ none stored for it) fails to render unless
 `nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.<arch>` is set to
 the new digest. An acknowledgement of an earlier change therefore never approves
 a later one, and acknowledging one architecture never approves another. The
-node roll below then covers only that architecture's nodes. node-agent v0.3.389
+node roll below then covers only that architecture's nodes. Removing a stored
+architecture's entry is guarded too: it renders only when
+`acknowledgeNodeCycling.<arch>` names the removed digest, because node-agent on
+those nodes then runs without the fence and any graph armed there keeps
+denying Strict exec until those nodes reboot or are replaced. node-agent v0.3.389
 has the fence on amd64 only, so set only `amd64` for it.
 
 Limits of the guard:
