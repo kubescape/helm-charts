@@ -17,6 +17,7 @@ Every name node-agent must agree on is here, in one place.
 {{- define "fenceRetirement.interface" -}}
 agentEnvRequestName: FENCE_RETIREMENT_NAME
 agentEnvReleaseName: FENCE_RELEASE_NAME
+agentEnvObjectSHA256: FENCE_OBJECT_SHA256
 hookEnvRequestName: FENCE_RETIREMENT_NAME
 hookEnvReleaseName: FENCE_RELEASE_NAME
 hookEnvReleaseNamespace: FENCE_RELEASE_NAMESPACE
@@ -34,7 +35,7 @@ before it opens the fence, and the graph's record is per boot on the host /run
 (/run/kubescape/fence-enrollment-v1, IG restartfence NodeEnrollmentDir). It needs only the host /run at /run,
 the host bpffs at /sys/fs/bpf and the host root at /host, which node-agent mounts anyway. The chart mounts no
 enrollment ConfigMap and no /etc/kubescape/fence-retirement: that directory is the fleet-wide qualification
-enrollment, and a node that has both it and a node-local record is refused (IG ReadDesignatedEnrollment).
+enrollment, and this chart's node-local provisioning does not use it.
 
 fenceObjectSHA256 is the SHA-256 of the fence object (ELF) embedded in nodeAgent.image. The chart cannot read it
 from the image: it is a declaration, like fenceBuild. It is stored in <release>-fence-release, and an upgrade
@@ -121,7 +122,11 @@ configMap: {{ printf "%s-fence-release" .Release.Name | quote }}
 daemonSet: {{ $i.daemonSetName | quote }}
 {{- end -}}
 
-{{/* node-agent env: static per release, so an upgrade does not roll the DaemonSet. */}}
+{{/*
+node-agent env. The request and release names are static per release. FENCE_OBJECT_SHA256 changes only with
+fenceObjectSHA256, that is with a new nodeAgent.image, which rolls the DaemonSet anyway; node-agent compares it
+with the fence object it embeds and reports a mismatch.
+*/}}
 {{- define "fenceRetirement.agentEnv" -}}
 {{- if include "fenceRetirement.enabled" . }}
 {{- $i := fromYaml (include "fenceRetirement.interface" .) }}
@@ -130,6 +135,8 @@ daemonSet: {{ $i.daemonSetName | quote }}
   value: {{ $n.request | quote }}
 - name: {{ $i.agentEnvReleaseName }}
   value: {{ $n.release | quote }}
+- name: {{ $i.agentEnvObjectSHA256 }}
+  value: {{ .Values.nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256 | quote }}
 {{- end }}
 {{- end -}}
 
