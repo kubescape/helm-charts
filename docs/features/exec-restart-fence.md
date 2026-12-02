@@ -20,17 +20,18 @@ back. Details and edge cases live in:
 - IG's [restart fence README](https://github.com/kubescape/inspektor-gadget/blob/main/gadgets/enforce_exec/restartfence/README.md):
   the kernel side and the exact `bpftool` commands.
 
-The cross-repository links resolve once kubescape/node-agent#1207 and
-kubescape/inspektor-gadget#58 merge.
 
 ## 1. Prerequisites
 
-**Image.** The restart fence is part of the regular node-agent image,
-starting with the node-agent release that follows kubescape/node-agent#1207.
-It stays dormant unless the chart turns it on: `fenceRetirement.enabled`
-renders the environment that switches it on. A dormant node-agent never
-creates, adopts or arms a fence; if it finds one left on its node, its exec
-policies report Ready False `ExecFenceOrphaned`. There is no separate fence
+**Image.** The restart fence is part of the regular node-agent image from
+**v0.3.389** on (`quay.io/kubescape/node-agent:v0.3.389@sha256:58f663d9862391bc91ba7e39cc6a272af72cd388ab43c68e0c48100054bb7cf5`,
+amd64 and arm64). It stays dormant unless the chart turns it on:
+`fenceRetirement.enabled` renders `EXEC_RESTART_FENCE=enabled` and the other
+fence environment. A dormant node-agent never creates, adopts or arms a fence.
+If it finds one left on its node, its exec policies report Ready False
+`ExecFenceOrphaned`, except for a retired graph it can prove is this image's
+(the tombstone an uninstall leaves until a reboot), which reports `Degraded`
+`ExecFenceRetired` and keeps Ready. There is no separate fence
 or gadget image: the fence object is a precompiled BPF ELF in
 inspektor-gadget (`gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf`),
 embedded with `go:embed` into both `node-agent` and IG's
@@ -64,8 +65,8 @@ runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
   without hooks, which leaves the fence armed (see 5).
 - One release per cluster enables it: the `FenceRetirement` CRD is
   cluster-scoped.
-- The render fails (safely) unless: `nodeAgent.image.tag` is digest-pinned,
-  `fenceBuild: true` and `fenceObjectSHA256` are set, `ksNamespace` equals the
+- The render fails (safely) unless: `nodeAgent.image.tag` is digest-pinned
+  (and, if it is a version tag, v0.3.389 or later), `fenceObjectSHA256` is set, `ksNamespace` equals the
   release namespace, the release name is at most 50 characters,
   `nodeAgent.sandboxPolicy.fenceSelector` is off, and neither
   `nodeAgent.multipleDaemonSets` nor `nodeAgent.autoscaler` is used.
@@ -83,7 +84,8 @@ runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
 1. Get the fence object digest of the image: the `sha256sum` of
    `gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf` in the
    inspektor-gadget version the image's `go.mod` pins (the
-   `kubescape/inspektor-gadget` replace).
+   `kubescape/inspektor-gadget` replace). For v0.3.389 it is
+   `6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89`.
 2. Prepare break-glass now: an exclusion label in node-agent's affinity lets
    you keep node-agent off a single node later. Adding it after install
    changes the pod template and restarts node-agent on every node. Put the
@@ -95,7 +97,7 @@ runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
 ```yaml
 nodeAgent:
   image:
-    tag: <tag>@sha256:<image-digest>   # a node-agent release with the restart fence
+    tag: v0.3.389@sha256:58f663d9862391bc91ba7e39cc6a272af72cd388ab43c68e0c48100054bb7cf5
   affinity:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -110,8 +112,7 @@ nodeAgent:
     enabled: true
     fenceRetirement:
       enabled: true
-      fenceBuild: true   # declares that nodeAgent.image includes the restart fence
-      fenceObjectSHA256: <64 lowercase hex characters from step 1>
+      fenceObjectSHA256: 6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89   # step 1
 ```
 
 The chart then renders the `FenceRetirement` CRD, the uninstall hook and the
@@ -180,7 +181,7 @@ fleet-wide enrollment step.
    | `Degraded` `ExecFenceUnavailable` | no fence (unsupported node, or not provisioned); exec policies enforced only while node-agent runs |
    | `Degraded` `ExecFenceRetired` | the fence was retired (uninstall or break-glass); see 7 |
    | Ready False `ExecFenceOrphaned` | a leftover graph that node-agent cannot adopt may still deny exec in Strict pods; reboot the node (or break-glass) |
-   | `Degraded` `ExecFenceObjectMismatch` | `fenceObjectSHA256` does not match the fence object in this node-agent image, so the upgrade guard did not protect this upgrade; set it to the image's digest (from node-agent releases with kubescape/node-agent#1210) |
+   | `Degraded` `ExecFenceObjectMismatch` | `fenceObjectSHA256` does not match the fence object in this node-agent image, so the upgrade guard did not protect this upgrade; set it to the image's digest. If only `fence-provision`'s object differs, the image itself is inconsistent: deploy an image whose binaries share one inspektor-gadget version |
    | Ready False `AgentStopping` / `AgentStoppingUnconfirmed` | node-agent stopped; its last report, nothing is checked while it is down |
 
 3. Optional drill, on a test node only and after checks 1 and 2 pass, because
@@ -329,6 +330,13 @@ fresh fence only when all of these hold, and otherwise runs without the fence
   error, such as an unreachable API server, counts as not met);
 - (b) node-agent's own DaemonSet exists and is not being deleted;
 - (c) the new install also enables `nodeAgent.sandboxPolicy.fenceRetirement`.
+
+A reinstall **without** the fence (dormant node-agent) on the same boot reads
+the tombstone read-only: when it proves the graph is this image's object,
+this boot's and retired, exec policies report `Degraded` `ExecFenceRetired`
+and keep Ready. A tombstone it cannot prove, for example one left by an older
+image's fence object after an upgrade, reports Ready False
+`ExecFenceOrphaned` until a reboot.
 
 A request left behind by an uninstall that failed after its hook succeeded
 blocks (a) for every later install of that release. Once no uninstall of that

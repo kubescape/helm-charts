@@ -12,9 +12,8 @@ set:
   nodeAgent.sandboxPolicy.enabled: true
   nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
   nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
-  nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true
   nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
-  nodeAgent.image.tag: v0.3.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  nodeAgent.image.tag: v0.3.389@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 tests:
   - it: renders nothing by default
     set:
@@ -125,27 +124,48 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "fenceRetirement requires a digest-pinned node-agent image: nodeAgent.image.tag must have the form <tag>@sha256:<64 lowercase hex characters>"
-  - it: refuses a node-agent image not declared as a fence build
+  - it: refuses a node-agent release before the exec restart fence
     template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.image.tag: v0.3.388@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires node-agent v0.3.389 or later (nodeAgent.image.tag v0.3.388): earlier images have no exec restart fence"
+  - it: refuses an old release tag without a v prefix too
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.image.tag: 0.3.310@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires node-agent v0.3.389 or later (nodeAgent.image.tag 0.3.310): earlier images have no exec restart fence"
+  - it: accepts the first release with the fence and later ones
+    template: node-agent/fence-release-configmap.yaml
+    set:
+      nodeAgent.image.tag: v0.4.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts a non-version tag (a custom build; the declared object digest covers it)
+    template: node-agent/fence-release-configmap.yaml
+    set:
+      nodeAgent.image.tag: my-build@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: ignores the deprecated fenceBuild, whatever its value
+    template: node-agent/fence-release-configmap.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: false
     asserts:
-      - failedTemplate:
-          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent"
-  - it: refuses a non-Boolean fenceBuild
-    template: node-agent/fence-retirement-hook.yaml
-    set:
-      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: "true"
-    asserts:
-      - failedTemplate:
-          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent"
+      - hasDocuments:
+          count: 1
   - it: refuses a leftover enrollmentConfigMap with a migration hint
     template: node-agent/fence-retirement-hook.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: f3-test-enrollment
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: the designated agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value; nodes whose fence was provisioned from that enrollment need a reboot or replacement (README, Changing the fence object)"
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: node-agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value; nodes whose fence was provisioned from that enrollment need a reboot or replacement (README, Changing the fence object)"
   - it: accepts an empty enrollmentConfigMap from an older values file
     template: node-agent/fence-release-configmap.yaml
     set:

@@ -18,6 +18,7 @@ Every name node-agent must agree on is here, in one place.
 agentEnvRequestName: FENCE_RETIREMENT_NAME
 agentEnvReleaseName: FENCE_RELEASE_NAME
 agentEnvObjectSHA256: FENCE_OBJECT_SHA256
+agentEnvFenceGate: EXEC_RESTART_FENCE
 hookEnvRequestName: FENCE_RETIREMENT_NAME
 hookEnvReleaseName: FENCE_RELEASE_NAME
 hookEnvReleaseNamespace: FENCE_RELEASE_NAMESPACE
@@ -30,15 +31,16 @@ daemonSetName: node-agent
 {{- end -}}
 
 {{/*
-The designated agent provisions its fence node-locally: it runs /usr/bin/fence-provision from its own image
-before it opens the fence, and the graph's record is per boot on the host /run
+With the fence active, node-agent provisions its fence node-locally: it runs /usr/bin/fence-provision from its own
+image before it opens the fence, and the graph's record is per boot on the host /run
 (/run/kubescape/fence-enrollment-v1, IG restartfence NodeEnrollmentDir). It needs only the host /run at /run,
 the host bpffs at /sys/fs/bpf and the host root at /host, which node-agent mounts anyway. The chart mounts no
 enrollment ConfigMap and no /etc/kubescape/fence-retirement: that directory is the fleet-wide qualification
 enrollment, and this chart's node-local provisioning does not use it.
 
 fenceObjectSHA256 is the SHA-256 of the fence object (ELF) embedded in nodeAgent.image. The chart cannot read it
-from the image: it is a declaration, like fenceBuild. It is stored in <release>-fence-release, and an upgrade
+from the image: it is a declaration (node-agent compares it with the object it embeds at start and reports
+ExecFenceObjectMismatch). It is stored in <release>-fence-release, and an upgrade
 that changes it renders only when acknowledgeNodeCycling names the new digest (fenceRetirement.objectGuard).
 */}}
 
@@ -76,11 +78,10 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- if ne .Values.ksNamespace .Release.Namespace -}}
     {{- fail "fenceRetirement requires ksNamespace to equal the release namespace" -}}
   {{- end -}}
-  {{- if not (and (kindIs "bool" (index $s "fenceBuild")) (index $s "fenceBuild")) -}}
-    {{- fail "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true, declaring that nodeAgent.image is the designated exec-fence build of node-agent" -}}
-  {{- end -}}
+  {{- /* fenceBuild is deprecated and ignored: every node-agent image from v0.3.389 carries the fence
+       (dormant unless this chart enables it). The version guard below replaces it. */ -}}
   {{- if not (empty (index $s "enrollmentConfigMap")) -}}
-    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: the designated agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value; nodes whose fence was provisioned from that enrollment need a reboot or replacement (README, Changing the fence object)" -}}
+    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: node-agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value; nodes whose fence was provisioned from that enrollment need a reboot or replacement (README, Changing the fence object)" -}}
   {{- end -}}
   {{- $digest := index $s "fenceObjectSHA256" -}}
   {{- if not (and (kindIs "string" $digest) (regexMatch "^[a-f0-9]{64}$" (toString $digest))) -}}
@@ -94,7 +95,7 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- end -}}
   {{- $selector := index $sandbox "fenceSelector" | default dict -}}
   {{- if and (kindIs "map" $selector) (eq (index $selector "enabled") true) -}}
-    {{- fail "fenceRetirement cannot be used with fenceSelector: fenceSelector mounts the fleet-wide fence enrollment, which makes the designated agent refuse its node-local fence record" -}}
+    {{- fail "fenceRetirement cannot be used with fenceSelector: fenceSelector mounts the fleet-wide fence enrollment, which makes node-agent refuse its node-local fence record" -}}
   {{- end -}}
   {{- if gt (len .Release.Name) 50 -}}
     {{- fail "fenceRetirement requires a release name of at most 50 characters" -}}
@@ -103,6 +104,12 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- $tag := toString .Values.nodeAgent.image.tag -}}
   {{- if not (and (regexMatch "^[a-z0-9][a-z0-9._:/-]*$" $repo) (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*@sha256:[a-f0-9]{64}$" $tag)) -}}
     {{- fail "fenceRetirement requires a digest-pinned node-agent image: nodeAgent.image.tag must have the form <tag>@sha256:<64 lowercase hex characters>" -}}
+  {{- end -}}
+  {{- /* A version tag must be a release with the fence (v0.3.389 and later); a non-version tag (a custom
+       build) is not checked here, the declared fenceObjectSHA256 and node-agent's start check cover it. */ -}}
+  {{- $version := regexFind "^v?[0-9]+\\.[0-9]+\\.[0-9]+" (first (splitList "@" $tag)) -}}
+  {{- if and $version (semverCompare "<0.3.389" $version) -}}
+    {{- fail (printf "fenceRetirement requires node-agent v0.3.389 or later (nodeAgent.image.tag %s): earlier images have no exec restart fence" (first (splitList "@" $tag))) -}}
   {{- end -}}
 true
 {{- end -}}
@@ -137,6 +144,8 @@ with the fence object it embeds and reports a mismatch.
   value: {{ $n.release | quote }}
 - name: {{ $i.agentEnvObjectSHA256 }}
   value: {{ .Values.nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256 | quote }}
+- name: {{ $i.agentEnvFenceGate }}
+  value: "enabled"
 {{- end }}
 {{- end -}}
 

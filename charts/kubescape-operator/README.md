@@ -186,7 +186,8 @@ puts install, checks, upgrade, uninstall, break-glass and bringing a node
 back in order.
 
 This applies only with `nodeAgent.sandboxPolicy.fenceRetirement.enabled`, that
-is when node-agent runs the designated exec-fence build. Each node's fence graph
+is when the chart turns node-agent's exec restart fence on (every image from
+v0.3.389 carries it, dormant otherwise). Each node's fence graph
 is created once per boot from the fence object (a BPF ELF) embedded in the
 node-agent image, and a node-agent whose embedded object differs cannot adopt a
 graph created by another object (IG refuses it, `unadoptable-graph`) or replace
@@ -209,7 +210,9 @@ later one.
 Limits of the guard:
 
 - The chart cannot read the digest from the image: `fenceObjectSHA256` is a
-  declaration, like `fenceBuild`. A wrong value defeats the guard.
+  declaration. A wrong value defeats the guard, but node-agent compares it with
+  the object it embeds at start and reports Degraded `ExecFenceObjectMismatch`,
+  which also covers Argo CD and `helm rollback`.
 - It reads the live ConfigMap with Helm's `lookup`, which returns nothing under
   `helm template`, `helm install`/`upgrade --dry-run` (client side) and tools
   that render with `helm template`, such as Argo CD. There the guard always
@@ -217,8 +220,9 @@ Limits of the guard:
 - `helm rollback` re-applies a stored manifest without rendering, so it is not
   guarded: a rollback across an object change needs the same node roll.
 - It only knows the digest stored by a release that had
-  `fenceRetirement.enabled`. Turning it on for a cluster that already runs a
-  designated build is not checked against that build's object.
+  `fenceRetirement.enabled`. Turning it on for a cluster whose nodes still
+  hold a graph from an earlier fence build is not checked against that
+  build's object.
 
 To find the digest: it is the `sha256sum` of
 `gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf` in the inspektor-gadget
@@ -226,7 +230,8 @@ module version that the node-agent image's `go.mod` pins (the
 `kubescape/inspektor-gadget` replace), and the `objectSHA256` that node-agent
 logs with its provisioning outcome and writes into this boot's record
 `/run/kubescape/fence-enrollment-v1/enrollment-<boot_id>.json`. Compare it on
-one test node before a fleet rollout.
+one test node before a fleet rollout. For node-agent v0.3.389 it is
+`6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89`.
 
 **Node-group roll procedure** for an upgrade that changes the fence object:
 
@@ -357,13 +362,12 @@ kubectl get vulnerabilitymanifests -A
 
 ## Uninstall
 
-> **Sandbox policy exec restart fence (designated fence build only).** If
-> `nodeAgent.sandboxPolicy.enabled` is set and node-agent runs the designated
-> exec-fence build, uninstalling does **not** turn off the exec restart fence
+> **Sandbox policy exec restart fence.** If
+> `nodeAgent.sandboxPolicy.enabled` is set and the exec restart fence is on
+> (`fenceRetirement.enabled`, node-agent v0.3.389 or later), uninstalling does **not** turn off the exec restart fence
 > on the nodes unless the authorized uninstall lift
 > (`nodeAgent.sandboxPolicy.fenceRetirement.enabled`, below) is enabled and its
-> pre-delete hook succeeds. The default node-agent build never attaches the
-> fence. Without a successful hook (`kubectl delete ns`, deleting the node-agent
+> pre-delete hook succeeds. With the fence off, node-agent never attaches it. Without a successful hook (`kubectl delete ns`, deleting the node-agent
 > DaemonSet, `helm uninstall --no-hooks`, or a failed hook, on the nodes it did
 > not retire), every exec in a Strict pod stays denied (EPERM) until an
 > administrator removes the fence on each such node. Setting `sandboxPolicy.enabled: false` does not remove it either.
@@ -452,21 +456,20 @@ kubectl delete ns kubescape
 >   Kustomize `helmCharts` without `skipHooks`, are unsupported: the hook Job
 >   would run right after the install, ready nodes would retire their fence
 >   while node-agent runs, and the hook ServiceAccount would keep `create`.
-> - `nodeAgent.sandboxPolicy.fenceSelector` also needs a fence build of
->   node-agent but has no `fenceBuild` guard yet (deferred): the render does not
->   check the image.
+> - `nodeAgent.sandboxPolicy.fenceSelector` needs a node-agent built with the
+>   `fence_selector_publisher` tag, which the release image is not; the render
+>   does not check the image.
 > - Never use `--no-hooks` unless a reboot or break-glass follows. Reboot (or
 >   break-glass) before a reinstall, and before shrinking the node-agent
 >   DaemonSet on nodes with Strict workloads.
-> - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true` to declare
->   that `nodeAgent.image` is the designated exec-fence build; the render fails
->   without it, because a default image has no retire consumer (every uninstall
->   would fail after the hook wait).
+> - Use node-agent v0.3.389 or later: the render fails for an earlier version
+>   tag, which has no fence (every uninstall would fail after the hook wait).
+>   `fenceRetirement.fenceBuild` is deprecated and ignored.
 > - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256` to the
 >   SHA-256 of the fence object embedded in that image (see
 >   [Changing the fence object](#changing-the-fence-object-exec-restart-fence));
 >   the render fails without it. An upgrade that changes it needs a node roll.
-> - The designated agent provisions its fence node-locally: at every start it
+> - node-agent provisions its fence node-locally: at every start it
 >   runs `fence-provision` from its own image, which creates this boot's fence
 >   graph and its record under the host's `/run/kubescape/fence-enrollment-v1/`
 >   (or finds them). It uses only the host `/run`, `/sys/fs/bpf` and `/` mounts

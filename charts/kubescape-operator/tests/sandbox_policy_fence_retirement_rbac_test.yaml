@@ -11,9 +11,8 @@ set:
   nodeAgent.sandboxPolicy.enabled: true
   nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
   nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
-  nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true
   nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
-  nodeAgent.image.tag: v0.3.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  nodeAgent.image.tag: v0.3.389@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 tests:
   - it: limits the hook ClusterRole to the one request and its namespace
     template: node-agent/fence-retirement-hook.yaml
@@ -122,7 +121,6 @@ tests:
     template: node-agent/clusterrole.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
-      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: false
     asserts:
       - notContains:
           path: rules
@@ -149,11 +147,15 @@ tests:
           content:
             name: FENCE_OBJECT_SHA256
             value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: EXEC_RESTART_FENCE
+            value: enabled
   - it: sets no FENCE_* env on node-agent when disabled
     template: node-agent/daemonset.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
-      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: false
     asserts:
       - notContains:
           path: spec.template.spec.containers[?(@.name == "node-agent")].env
@@ -165,6 +167,11 @@ tests:
           content:
             name: FENCE_OBJECT_SHA256
             value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: EXEC_RESTART_FENCE
+            value: enabled
   - it: refuses fenceRetirement without sandboxPolicy
     template: node-agent/fence-retirement-hook.yaml
     set:
@@ -223,4 +230,4 @@ tests:
       nodeAgent.sandboxPolicy.fenceSelector.enrollmentConfigMap: sel-enrollment
     asserts:
       - failedTemplate:
-          errorMessage: "fenceRetirement cannot be used with fenceSelector: fenceSelector mounts the fleet-wide fence enrollment, which makes the designated agent refuse its node-local fence record"
+          errorMessage: "fenceRetirement cannot be used with fenceSelector: fenceSelector mounts the fleet-wide fence enrollment, which makes node-agent refuse its node-local fence record"
