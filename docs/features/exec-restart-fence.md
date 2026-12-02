@@ -180,6 +180,7 @@ fleet-wide enrollment step.
    | `Degraded` `ExecFenceUnavailable` | no fence (unsupported node, or not provisioned); exec policies enforced only while node-agent runs |
    | `Degraded` `ExecFenceRetired` | the fence was retired (uninstall or break-glass); see 7 |
    | Ready False `ExecFenceOrphaned` | a leftover graph that node-agent cannot adopt may still deny exec in Strict pods; reboot the node (or break-glass) |
+   | `Degraded` `ExecFenceObjectMismatch` | `fenceObjectSHA256` does not match the fence object in this node-agent image, so the upgrade guard did not protect this upgrade; set it to the image's digest (from node-agent releases with kubescape/node-agent#1210) |
    | Ready False `AgentStopping` / `AgentStoppingUnconfirmed` | node-agent stopped; its last report, nothing is checked while it is down |
 
 3. Optional drill, on a test node only and after checks 1 and 2 pass, because
