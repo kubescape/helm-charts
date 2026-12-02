@@ -181,6 +181,10 @@ SandboxPolicy CRDs) are managed by Helm and do upgrade with the release.
 
 ### Changing the fence object (exec restart fence)
 
+The [exec restart fence runbook](../../docs/features/exec-restart-fence.md)
+puts install, checks, upgrade, uninstall, break-glass and bringing a node
+back in order.
+
 This applies only with `nodeAgent.sandboxPolicy.fenceRetirement.enabled`, that
 is when node-agent runs the designated exec-fence build. Each node's fence graph
 is created once per boot from the fence object (a BPF ELF) embedded in the
@@ -365,7 +369,8 @@ kubectl get vulnerabilitymanifests -A
 > administrator removes the fence on each such node. Setting `sandboxPolicy.enabled: false` does not remove it either.
 >
 > Read the rules below before you uninstall a release that uses
-> `nodeAgent.sandboxPolicy.fenceRetirement`.
+> `nodeAgent.sandboxPolicy.fenceRetirement` (step by step: the
+> [exec restart fence runbook](../../docs/features/exec-restart-fence.md)).
 
 You can uninstall this helm chart by running the following command (the
 `--timeout` matters with `nodeAgent.sandboxPolicy.fenceRetirement`; see
@@ -498,58 +503,12 @@ kubectl delete ns kubescape
 > and IG's [restart fence README](https://github.com/kubescape/inspektor-gadget/blob/main/gadgets/enforce_exec/restartfence/README.md).
 > These links resolve once those changes merge.
 >
-> **Re-enabling after break-glass, a reboot or an uninstall.** node-agent (the
-> designated build) provisions a fresh fence graph at its next start, and
-> adopts it, once the node has no `fence-*` entry under
-> `/sys/fs/bpf/kubescape/` and no record for this boot
-> (`/run/kubescape/fence-enrollment-v1/enrollment-<boot_id>.json`): after a
-> reboot, or after the break-glass procedure, which removes both. Removing only
-> the pins is not enough: a record without its graph makes provisioning refuse
-> (`stale-record`) until a reboot.
->
-> An authorized uninstall leaves each node's retired graph pinned as a
-> tombstone (it denies nothing). A later install's node-agent on the same boot
-> replaces it with a fresh graph (`-reclaim-retired`) only when all of these
-> hold, and otherwise runs without the fence (`Degraded`
-> `ExecFenceRetired,ExecFenceUnavailable`) until a reboot:
->
-> - (a) no `FenceRetirement` `<release-namespace>.<release-name>` exists (an
->   API error, such as an unreachable API server, counts as not met);
-> - (b) node-agent's own DaemonSet exists and is not being deleted;
-> - (c) node-agent runs the retirement consumer, so the new install must also
->   enable `nodeAgent.sandboxPolicy.fenceRetirement`.
->
-> A request left behind by an uninstall that failed after its hook succeeded
-> blocks (a) for every later install of that release: once no uninstall of the
-> release is in progress, delete it
-> (`kubectl delete fenceretirements.kubescape.io <release-namespace>.<release-name>`)
-> and restart node-agent on the affected nodes. After such a reclaim, the
-> marker `/run/kubescape/fence-enrollment-v1/retired-reclaim-<boot_id>` stays
-> until a reboot, and every later fence creation on that node in the same boot
-> again needs (a)-(c); do not remove it. Without a fresh graph, exec policies
-> are still enforced while node-agent runs, but nothing holds a Strict pod's
-> exec across a node-agent restart.
->
-> To be able to keep node-agent off one node, prepare the values at install
-> time. Put the `DoesNotExist` entry in the **same** `matchExpressions` term as
-> `kubernetes.io/os`: separate `nodeSelectorTerms` are ORed, so a second term
-> would not exclude anything. Adding the entry later changes the pod template
-> and restarts node-agent on every node. In autoscaler mode, nodes of the
-> default group ignore `nodeAgent.affinity`; use a `NoExecute` taint there.
->
-> ```yaml
-> nodeAgent:
->   affinity:
->     nodeAffinity:
->       requiredDuringSchedulingIgnoredDuringExecution:
->         nodeSelectorTerms:
->           - matchExpressions:
->               - key: kubernetes.io/os
->                 operator: In
->                 values: [linux]
->               - key: <break-glass-label>
->                 operator: DoesNotExist
-> ```
+> **Re-enabling after break-glass, a reboot or an uninstall**, preparing the
+> break-glass label at install time, and checking that a node is protected:
+> see the [exec restart fence runbook](../../docs/features/exec-restart-fence.md).
+> With `nodeAgent.sandboxPolicy.fenceSelector` in autoscaler mode, nodes of the
+> default group ignore `nodeAgent.affinity`: use a `NoExecute` taint there to
+> keep node-agent off a node.
 
 ### Adjusting Resource Usage for Your Cluster
 
