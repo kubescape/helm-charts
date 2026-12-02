@@ -25,17 +25,18 @@ kubescape/inspektor-gadget#58 merge.
 
 ## 1. Prerequisites
 
-**Image.** Only the designated exec-fence build of node-agent attaches the
-fence; the default image never does. Use the node-agent image published by
-the node-agent release that ships node-local provisioning
-(kubescape/node-agent#1207). To build one yourself, use node-agent's
-`build/Dockerfile` with `--build-arg FENCE_DESIGNATED=true` (Go 1.27). There
-is no separate fence or
-gadget image: the fence object is a precompiled BPF ELF in inspektor-gadget
-(`gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf`), embedded with
-`go:embed` into both `node-agent` and IG's `/usr/bin/fence-provision`, which
-the same build compiles from the same IG version. Pin the image by digest:
-`nodeAgent.image.tag` must be `<tag>@sha256:<digest>`.
+**Image.** The restart fence is part of the regular node-agent image,
+starting with the node-agent release that follows kubescape/node-agent#1207.
+It stays dormant unless the chart turns it on: `fenceRetirement.enabled`
+renders the environment that switches it on. A dormant node-agent never
+creates, adopts or arms a fence; if it finds one left on its node, its exec
+policies report Ready False `ExecFenceOrphaned`. There is no separate fence
+or gadget image: the fence object is a precompiled BPF ELF in
+inspektor-gadget (`gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf`),
+embedded with `go:embed` into both `node-agent` and IG's
+`/usr/bin/fence-provision`, which ship in the same image and are built from
+the same IG version. Pin the image by digest: `nodeAgent.image.tag` must be
+`<tag>@sha256:<digest>`.
 
 **Nodes.** Exec enforcement itself (the shared exec engine) and the fence
 have separate requirements. On each node:
@@ -94,8 +95,7 @@ runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
 ```yaml
 nodeAgent:
   image:
-    repository: <designated image repository>   # if it is not the default one
-    tag: <tag>@sha256:<image-digest>            # the designated build
+    tag: <tag>@sha256:<image-digest>   # a node-agent release with the restart fence
   affinity:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -110,7 +110,7 @@ nodeAgent:
     enabled: true
     fenceRetirement:
       enabled: true
-      fenceBuild: true
+      fenceBuild: true   # declares that nodeAgent.image includes the restart fence
       fenceObjectSHA256: <64 lowercase hex characters from step 1>
 ```
 
@@ -119,10 +119,10 @@ ConfigMap `<release>-fence-release`, which stores the release revision and
 `fenceObjectSHA256`. Nothing is enrolled from the cluster: at every start,
 node-agent provisions its own node's fence (step 3).
 
-Turning `fenceRetirement` on for a release that already runs a designated
-build is not checked against that build's object, and its first upgrade
-after that, from a `<release>-fence-release` with no digest stored, needs
-`acknowledgeNodeCycling` (see 4).
+Turning `fenceRetirement` on for a release whose nodes still carry a fence
+from an earlier install is not checked against that fence's object, and its
+first upgrade after that, from a `<release>-fence-release` with no digest
+stored, needs `acknowledgeNodeCycling` (see 4).
 
 ## 3. How it runs, and how to check it
 
@@ -203,9 +203,10 @@ Follow the 5-step node roll in the chart README, "Changing the fence object
 client-side `--dry-run`, Argo CD or `helm rollback`; use
 `helm upgrade --dry-run=server` to test it.
 
-Do not turn `fenceRetirement.enabled` off with `helm upgrade` while the
-designated build runs: that removes the CRD and the uninstall hook, and a
-later uninstall leaves the fence armed.
+Do not turn `fenceRetirement.enabled` off with `helm upgrade` while nodes
+carry a fence: node-agent goes dormant and reports `ExecFenceOrphaned`
+without removing it, the upgrade removes the CRD and the uninstall hook, and
+a later uninstall leaves the fence armed. Uninstall with it enabled instead.
 
 ## 5. Uninstall
 
@@ -236,11 +237,12 @@ denies nothing; its graph stays pinned as a tombstone until a reboot.
 
 **Nothing else turns the fence off.** `helm uninstall --no-hooks`,
 `kubectl delete ns`, deleting the DaemonSet, setting
-`sandboxPolicy.enabled: false`, rolling back to the default node-agent image,
-or removing only some pins all leave the fence armed: every exec in the Strict
-pods it holds stays denied, and their restarted containers crash-loop, until
-a reboot or break-glass. To go back to the default image, uninstall with the
-designated build first. For the same reason, reboot (or break-glass) a node
+`sandboxPolicy.enabled: false`, turning `fenceRetirement.enabled` off,
+rolling back to a node-agent image without the restart fence, or removing
+only some pins all leave the fence armed: every exec in the Strict pods it
+holds stays denied, and their restarted containers crash-loop, until a reboot
+or break-glass. To stop using the fence, uninstall with `fenceRetirement`
+enabled first. For the same reason, reboot (or break-glass) a node
 before you exclude it from node-agent while it runs Strict workloads, and
 before a reinstall that follows an uninstall without hooks.
 
