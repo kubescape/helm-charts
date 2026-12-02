@@ -26,9 +26,11 @@ kubescape/inspektor-gadget#58 merge.
 ## 1. Prerequisites
 
 **Image.** Only the designated exec-fence build of node-agent attaches the
-fence; the default image never does. It is the regular node-agent container
-image, built from node-agent's `build/Dockerfile` with
-`--build-arg FENCE_DESIGNATED=true` (Go 1.27). There is no separate fence or
+fence; the default image never does. Use the node-agent image published by
+the node-agent release that ships node-local provisioning
+(kubescape/node-agent#1207). To build one yourself, use node-agent's
+`build/Dockerfile` with `--build-arg FENCE_DESIGNATED=true` (Go 1.27). There
+is no separate fence or
 gadget image: the fence object is a precompiled BPF ELF in inspektor-gadget
 (`gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf`), embedded with
 `go:embed` into both `node-agent` and IG's `/usr/bin/fence-provision`, which
