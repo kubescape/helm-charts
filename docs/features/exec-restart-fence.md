@@ -110,6 +110,10 @@ nodeAgent:
                 operator: DoesNotExist
   sandboxPolicy:
     enabled: true
+    # Required whenever sandboxPolicy is enabled (the render fails without it).
+    # The shared exec engine runs from node-agent's compiled-in product images
+    # and does not load it.
+    image: ghcr.io/inspektor-gadget/gadget/enforce_exec:latest
     fenceRetirement:
       enabled: true
       fenceObjectSHA256: 6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89   # step 1
@@ -135,7 +139,10 @@ then adopts the graph. A refusal never blocks or restarts node-agent: the
 outcome is logged and added to the exec-policy status, and exec policies are
 then enforced without restart protection. A new node, and a node after a
 reboot, provisions on its own at node-agent's first start; there is no
-fleet-wide enrollment step.
+fleet-wide enrollment step. A node that still has the qualification-era
+fleet enrollment directory `/etc/kubescape/fence-retirement` on the host is
+refused (`fleet-managed`): remove or archive that directory, then reboot
+the node, or replace it.
 
 **Check a node.** A node is protected only when both checks below pass.
 

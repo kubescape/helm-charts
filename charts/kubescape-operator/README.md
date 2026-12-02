@@ -476,7 +476,11 @@ kubectl delete ns kubescape
 >   node-agent already has. The chart mounts no enrollment ConfigMap and no
 >   `/etc/kubescape/fence-retirement`, and refuses a non-empty
 >   `fenceRetirement.enrollmentConfigMap` (the fleet-wide enrollment is for
->   qualification only). A refused provisioning never blocks node-agent: its
+>   qualification only). A node that was provisioned from that enrollment
+>   keeps `/etc/kubescape/fence-retirement` on the host, and node-local
+>   provisioning refuses it (`fleet-managed`, so `ExecFenceUnavailable`) while
+>   that directory exists: remove or archive it, then reboot the node (which
+>   also clears the old graph), or replace the node. A refused provisioning never blocks node-agent: its
 >   outcome is logged and added to the exec-policy status. It normally takes
 >   well under a second at each start, at most 85 s, and does not lengthen the
 >   startupProbe's worst case (node-agent's

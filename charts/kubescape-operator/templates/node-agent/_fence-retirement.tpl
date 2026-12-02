@@ -81,7 +81,7 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- /* fenceBuild is deprecated and ignored: every node-agent image from v0.3.389 carries the fence
        (dormant unless this chart enables it). The version guard below replaces it. */ -}}
   {{- if not (empty (index $s "enrollmentConfigMap")) -}}
-    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: node-agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value; nodes whose fence was provisioned from that enrollment need a reboot or replacement (README, Changing the fence object)" -}}
+    {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: node-agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value. On each node provisioned from that enrollment, remove (or archive) the host directory /etc/kubescape/fence-retirement and then reboot, or replace the node: node-local provisioning refuses (fleet-managed) while that directory exists (README, Changing the fence object)" -}}
   {{- end -}}
   {{- $digest := index $s "fenceObjectSHA256" -}}
   {{- if not (and (kindIs "string" $digest) (regexMatch "^[a-f0-9]{64}$" (toString $digest))) -}}
