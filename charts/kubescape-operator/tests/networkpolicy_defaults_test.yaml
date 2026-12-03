@@ -223,6 +223,18 @@ tests:
           path: spec.ingress[0].ports[0].port
           value: 8080
 
+  - it: admits scrapes on the prometheus-exporter container port, not the Service port
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.service.port: 9090
+    asserts:
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8080
+
   - it: lets the operator egress reach the kubevuln container port, not the Service port
     template: operator/networkpolicy.yaml
     capabilities:
