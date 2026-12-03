@@ -24,7 +24,7 @@ traffic as before.
 | `operator` | `capabilities.operator=enable` | from anywhere on `admission-port` (8443) when `capabilities.admissionController=enable` (narrow with `operator.admissionWebhooks.networkPolicy.ingressFrom`, see below), nothing otherwise |
 | `storage` | `storage.enabled` | from anywhere on `storage.serverPort` (8443), the aggregated API called by kube-apiserver |
 | `synchronizer` | a backend is configured (`server`) | from `node-agent` and `operator` on `synchronizer.service.targetPort` (8089), their alert exporters |
-| `prometheus-exporter` | `capabilities.prometheusExporter=enable` | from anywhere on `prometheusExporter.service.targetPort` (8080) |
+| `prometheus-exporter` | `capabilities.prometheusExporter=enable` | from anywhere on `prometheusExporter.service.targetPort` (8080), unless narrowed with `prometheusExporter.networkPolicy.prometheusIngressFrom` (see below) |
 | `grype-offline-db` | `grypeOfflineDB.enabled` | from `kubevuln` on 8080 |
 
 Webhook and aggregated-API calls from kube-apiserver are allowed from any source because the
@@ -113,6 +113,23 @@ kubescape:
 Leaving it empty (the default) keeps the from-anywhere behaviour. The chart validates each
 `ipBlock.cidr` at render time (same rules as admission webhook ingress above). The `operator`
 rule that lets Kubescape's own scans reach the metrics port is unaffected.
+
+The prometheus-exporter metrics port takes the same kind of list in
+`prometheusExporter.networkPolicy.prometheusIngressFrom`. Its metrics give vulnerability counts per
+namespace and workload, so narrowing the scrape to the Prometheus namespace keeps them from other pods:
+
+```yaml
+prometheusExporter:
+  serviceMonitor:
+    enabled: true
+  networkPolicy:
+    prometheusIngressFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+```
+
+Empty (the default) keeps the from-anywhere behaviour, and each `ipBlock.cidr` is validated the same way.
 
 ## Egress rules (opt-in)
 
