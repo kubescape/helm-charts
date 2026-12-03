@@ -973,13 +973,13 @@ nodeAgent:
     # value above that cap.
     maxOwners: 0
     # Exec restart fence and its uninstall lift (off by default). Every
-    # node-agent image from v0.3.389 carries the fence, dormant unless this is
-    # enabled. When enabled, the chart renders:
+    # node-agent image from v0.3.395 carries the fence for amd64 and arm64,
+    # dormant unless this is enabled. When enabled, the chart renders:
     # - the cluster-scoped FenceRetirement CRD (deleted by a successful uninstall);
     # - read and status-patch rights for node-agent on the one request
     #   <release-namespace>.<release-name>, and EXEC_RESTART_FENCE=enabled,
-    #   FENCE_RETIREMENT_NAME, FENCE_RELEASE_NAME and FENCE_OBJECT_SHA256 in
-    #   the node-agent env (the first turns the fence on);
+    #   FENCE_RETIREMENT_NAME, FENCE_RELEASE_NAME and FENCE_OBJECT_SHA256_<ARCH>
+    #   in the node-agent env (the first turns the fence on);
     # - ConfigMap <release>-fence-release with the release revision and
     #   fenceObjectSHA256 (no checksum covers it, so an upgrade does not restart
     #   node-agent);
@@ -994,7 +994,7 @@ nodeAgent:
     # (kernelRetired: false does not prove it armed). Inspect the per-node
     # results in the kept hook Job's log (README, Uninstall). Requires
     # sandboxPolicy.enabled, a digest-pinned nodeAgent.image.tag
-    # (<tag>@sha256:<digest>; a version tag must be v0.3.389 or later),
+    # (<tag>@sha256:<digest>; a version tag must be v0.3.395 or later),
     # fenceObjectSHA256, ksNamespace equal to the
     # release namespace, and
     # neither nodeAgent.multipleDaemonSets nor nodeAgent.autoscaler. Run
@@ -1012,7 +1012,7 @@ nodeAgent:
     # Job cannot start and the uninstall fails.
     fenceRetirement:
       enabled: false
-      # fenceBuild: deprecated and ignored. Every node-agent image from v0.3.389
+      # fenceBuild: deprecated and ignored. Every node-agent image from v0.3.395
       # carries the fence; the render checks a version tag instead.
       # fenceObjectSHA256: required when enabled. A map from node architecture
       # (amd64, arm64) to the SHA-256 (64 lowercase hex characters) of the fence
@@ -1023,12 +1023,12 @@ nodeAgent:
       # the ones your nodes use. The chart cannot check them against the image;
       # node-agent compares its own architecture's entry with its object at
       # start and reports Degraded ExecFenceObjectMismatch when they differ.
-      # node-agent v0.3.389 has the fence on amd64 only:
+      # node-agent v0.3.395:
       #   fenceObjectSHA256:
       #     amd64: 6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89
-      # Rendered as FENCE_OBJECT_SHA256_<ARCH>, plus FENCE_OBJECT_SHA256 (the
-      # amd64 entry) for v0.3.389, which reads only that name. Stored per
-      # architecture in <release>-fence-release; see acknowledgeNodeCycling.
+      #     arm64: e3465ef20fe684f42450da1937646c89eb17d0d762d31f1dc844199ac37811ce
+      # Rendered as FENCE_OBJECT_SHA256_<ARCH>. Stored per architecture in
+      # <release>-fence-release; see acknowledgeNodeCycling.
       fenceObjectSHA256: {}
       # acknowledgeNodeCycling: empty, or a map from architecture to that
       # architecture's new fenceObjectSHA256. An upgrade that changes an
@@ -1085,7 +1085,7 @@ nodeAgent:
   image:
     # -- source code: https://github.com/kubescape/node-agent
     repository: quay.io/kubescape/node-agent
-    tag: v0.3.389
+    tag: v0.3.395
     pullPolicy: IfNotPresent
 
   # -- Experimental SecCheck container/start observations on prepared self-managed Linux nodes.

@@ -13,7 +13,7 @@ set:
   nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
   nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
   nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
-  nodeAgent.image.tag: v0.3.389@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  nodeAgent.image.tag: v0.3.395@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 tests:
   - it: renders nothing by default
     set:
@@ -124,20 +124,20 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "fenceRetirement requires a digest-pinned node-agent image: nodeAgent.image.tag must have the form <tag>@sha256:<64 lowercase hex characters>"
-  - it: refuses a node-agent release before the exec restart fence
+  - it: refuses v0.3.389, the last release with the amd64-only fence
     template: node-agent/fence-retirement-hook.yaml
     set:
-      nodeAgent.image.tag: v0.3.388@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      nodeAgent.image.tag: v0.3.389@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     asserts:
       - failedTemplate:
-          errorMessage: "fenceRetirement requires node-agent v0.3.389 or later (nodeAgent.image.tag v0.3.388): earlier images have no exec restart fence"
+          errorMessage: "fenceRetirement requires node-agent v0.3.395 or later (nodeAgent.image.tag v0.3.389): earlier images lack the per-architecture exec restart fence"
   - it: refuses an old release tag without a v prefix too
     template: node-agent/fence-retirement-hook.yaml
     set:
       nodeAgent.image.tag: 0.3.310@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     asserts:
       - failedTemplate:
-          errorMessage: "fenceRetirement requires node-agent v0.3.389 or later (nodeAgent.image.tag 0.3.310): earlier images have no exec restart fence"
+          errorMessage: "fenceRetirement requires node-agent v0.3.395 or later (nodeAgent.image.tag 0.3.310): earlier images lack the per-architecture exec restart fence"
   - it: accepts the first release with the fence and later ones
     template: node-agent/fence-release-configmap.yaml
     set:

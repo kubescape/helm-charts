@@ -24,7 +24,7 @@ back. Details and edge cases live in:
 ## 1. Prerequisites
 
 **Image.** The restart fence is part of the regular node-agent image from
-**v0.3.389** on (`quay.io/kubescape/node-agent:v0.3.389@sha256:58f663d9862391bc91ba7e39cc6a272af72cd388ab43c68e0c48100054bb7cf5`,
+**v0.3.395** on (`quay.io/kubescape/node-agent:v0.3.395@sha256:e2eaca0e3964c6f39b09b5cbef37a34ab61b5667f52dec0f699f93cf08ce27ed`,
 amd64 and arm64). It stays dormant unless the chart turns it on:
 `fenceRetirement.enabled` renders `EXEC_RESTART_FENCE=enabled` and the other
 fence environment. A dormant node-agent never creates, adopts or arms a fence.
@@ -33,10 +33,10 @@ If it finds one left on its node, its exec policies report Ready False
 (the tombstone an uninstall leaves until a reboot), which reports `Degraded`
 `ExecFenceRetired` and keeps Ready. There is no separate fence
 or gadget image: the fence object is a precompiled BPF ELF in
-inspektor-gadget (`gadgets/enforce_exec/restartfence/bpf/fence_amd64.elf`),
+inspektor-gadget (`gadgets/enforce_exec/restartfence/bpf/fence_<arch>.elf`),
 embedded with `go:embed` into both `node-agent` and IG's
 `/usr/bin/fence-provision`, which ship in the same image and are built from
-the same IG version. The chart's default `nodeAgent.image.tag` is v0.3.389;
+the same IG version. The chart's default `nodeAgent.image.tag` is v0.3.395;
 with the fence on, pin it by digest: `nodeAgent.image.tag` must be
 `<tag>@sha256:<digest>`.
 
@@ -57,7 +57,7 @@ have separate requirements. On each node:
 | cgroup v2 | `stat -fc %T /sys/fs/cgroup` is `cgroup2fs` | not supported by sandbox policy |
 | bpffs mounted at `/sys/fs/bpf` before node-agent starts | `stat -fc %T /sys/fs/bpf` is `bpf_fs` | engine runs, fence not opened: Ready False `ExecFenceOrphaned` until node-agent restarts with it mounted |
 
-The fence object exists only for amd64 today, so the fence adds no
+The fence object exists for amd64 and arm64, and the fence adds no
 requirement beyond the engine's. Where the engine runs but provisioning
 refuses the node as unsupported, exec policies are enforced while node-agent
 runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
@@ -72,7 +72,7 @@ runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
 - One release per cluster enables it: the `FenceRetirement` CRD is
   cluster-scoped.
 - The render fails (safely) unless: `nodeAgent.image.tag` is digest-pinned
-  (and, if it is a version tag, v0.3.389 or later), `fenceObjectSHA256` has at
+  (and, if it is a version tag, v0.3.395 or later), `fenceObjectSHA256` has at
   least one architecture entry, `ksNamespace` equals the
   release namespace, the release name is at most 50 characters,
   `nodeAgent.sandboxPolicy.fenceSelector` is off, and neither
@@ -91,9 +91,9 @@ runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
 1. Get the fence object digest of the image for each node architecture you
    run: the `sha256sum` of `gadgets/enforce_exec/restartfence/bpf/fence_<arch>.elf`
    in the inspektor-gadget version the image's `go.mod` pins (the
-   `kubescape/inspektor-gadget` replace). v0.3.389 has the fence on amd64
-   only; its amd64 digest is
-   `6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89`.
+   `kubescape/inspektor-gadget` replace). For v0.3.395 the digests are
+   amd64 `6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89` and
+   arm64 `e3465ef20fe684f42450da1937646c89eb17d0d762d31f1dc844199ac37811ce`.
 2. Prepare break-glass now: an exclusion label in node-agent's affinity lets
    you keep node-agent off a single node later. Adding it after install
    changes the pod template and restarts node-agent on every node. Put the
@@ -105,7 +105,7 @@ runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
 ```yaml
 nodeAgent:
   image:
-    tag: v0.3.389@sha256:58f663d9862391bc91ba7e39cc6a272af72cd388ab43c68e0c48100054bb7cf5
+    tag: v0.3.395@sha256:e2eaca0e3964c6f39b09b5cbef37a34ab61b5667f52dec0f699f93cf08ce27ed
   affinity:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -122,6 +122,7 @@ nodeAgent:
       enabled: true
       fenceObjectSHA256:   # one entry per node architecture (step 1)
         amd64: 6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89
+        arm64: e3465ef20fe684f42450da1937646c89eb17d0d762d31f1dc844199ac37811ce
 ```
 
 The chart then renders the `FenceRetirement` CRD, the uninstall hook and the

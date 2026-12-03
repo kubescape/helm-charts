@@ -187,7 +187,7 @@ back in order.
 
 This applies only with `nodeAgent.sandboxPolicy.fenceRetirement.enabled`, that
 is when the chart turns node-agent's exec restart fence on (every image from
-v0.3.389 carries it, dormant otherwise). Each node's fence graph
+v0.3.395 carries it for amd64 and arm64, dormant otherwise). Each node's fence graph
 is created once per boot from the fence object (a BPF ELF) embedded in the
 node-agent image, and a node-agent whose embedded object differs cannot adopt a
 graph created by another object (IG refuses it, `unadoptable-graph`) or replace
@@ -212,8 +212,8 @@ node roll below then covers only that architecture's nodes. Removing a stored
 architecture's entry is guarded too: it renders only when
 `acknowledgeNodeCycling.<arch>` names the removed digest, because node-agent on
 those nodes then runs without the fence and any graph armed there keeps
-denying Strict exec until those nodes reboot or are replaced. node-agent v0.3.389
-has the fence on amd64 only, so set only `amd64` for it.
+denying Strict exec until those nodes reboot or are replaced. Set an entry for each
+architecture your nodes run.
 
 Limits of the guard:
 
@@ -238,9 +238,9 @@ module version that the node-agent image's `go.mod` pins (the
 `kubescape/inspektor-gadget` replace), and the `objectSHA256` that node-agent
 logs with its provisioning outcome and writes into this boot's record
 `/run/kubescape/fence-enrollment-v1/enrollment-<boot_id>.json`. Compare it on
-one test node per architecture before a fleet rollout. For node-agent v0.3.389
-(amd64 only) it is
-`6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89`.
+one test node per architecture before a fleet rollout. For node-agent v0.3.395
+it is `6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89` on amd64 and
+`e3465ef20fe684f42450da1937646c89eb17d0d762d31f1dc844199ac37811ce` on arm64.
 
 **Node-group roll procedure** for an upgrade that changes the fence object:
 
@@ -375,7 +375,7 @@ kubectl get vulnerabilitymanifests -A
 
 > **Sandbox policy exec restart fence.** If
 > `nodeAgent.sandboxPolicy.enabled` is set and the exec restart fence is on
-> (`fenceRetirement.enabled`, node-agent v0.3.389 or later), uninstalling does **not** turn off the exec restart fence
+> (`fenceRetirement.enabled`, node-agent v0.3.395 or later), uninstalling does **not** turn off the exec restart fence
 > on the nodes unless the authorized uninstall lift
 > (`nodeAgent.sandboxPolicy.fenceRetirement.enabled`, below) is enabled and its
 > pre-delete hook succeeds. With the fence off, node-agent never attaches it. Without a successful hook (`kubectl delete ns`, deleting the node-agent
@@ -473,8 +473,8 @@ kubectl delete ns kubescape
 > - Never use `--no-hooks` unless a reboot or break-glass follows. Reboot (or
 >   break-glass) before a reinstall, and before shrinking the node-agent
 >   DaemonSet on nodes with Strict workloads.
-> - Use node-agent v0.3.389 or later: the render fails for an earlier version
->   tag, which has no fence (every uninstall would fail after the hook wait).
+> - Use node-agent v0.3.395 or later: the render fails for an earlier version
+>   tag, which lacks the per-architecture fence.
 >   `fenceRetirement.fenceBuild` is deprecated and ignored.
 > - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256` to a map
 >   from each node architecture you run to the SHA-256 of the fence object

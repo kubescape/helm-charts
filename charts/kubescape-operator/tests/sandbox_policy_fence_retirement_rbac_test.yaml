@@ -12,7 +12,7 @@ set:
   nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
   nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
   nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
-  nodeAgent.image.tag: v0.3.389@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  nodeAgent.image.tag: v0.3.395@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 tests:
   - it: limits the hook ClusterRole to the one request and its namespace
     template: node-agent/fence-retirement-hook.yaml
@@ -142,11 +142,8 @@ tests:
           content:
             name: FENCE_RELEASE_NAME
             value: fence-fixture
-      - contains:
-          path: spec.template.spec.containers[?(@.name == "node-agent")].env
-          content:
-            name: FENCE_OBJECT_SHA256
-            value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256")]
       - contains:
           path: spec.template.spec.containers[?(@.name == "node-agent")].env
           content:
@@ -162,7 +159,7 @@ tests:
           content:
             name: EXEC_RESTART_FENCE
             value: enabled
-  - it: sets one FENCE_OBJECT_SHA256_<ARCH> per entry, and the scalar only for amd64 (node-agent v0.3.389)
+  - it: sets one FENCE_OBJECT_SHA256_<ARCH> per entry and no legacy scalar
     template: node-agent/daemonset.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.arm64: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -175,19 +172,18 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "node-agent")].env
           content:
-            name: FENCE_OBJECT_SHA256
+            name: FENCE_OBJECT_SHA256_AMD64
             value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
-  - it: sets no scalar FENCE_OBJECT_SHA256 without an amd64 entry
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256")]
+  - it: sets only FENCE_OBJECT_SHA256_ARM64 without an amd64 entry
     template: node-agent/daemonset.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: null
       nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.arm64: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     asserts:
-      - notContains:
-          path: spec.template.spec.containers[?(@.name == "node-agent")].env
-          content:
-            name: FENCE_OBJECT_SHA256
-            value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256_AMD64")]
       - contains:
           path: spec.template.spec.containers[?(@.name == "node-agent")].env
           content:
@@ -203,11 +199,8 @@ tests:
           content:
             name: FENCE_RETIREMENT_NAME
             value: kubescape.fence-fixture
-      - notContains:
-          path: spec.template.spec.containers[?(@.name == "node-agent")].env
-          content:
-            name: FENCE_OBJECT_SHA256
-            value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256_AMD64")]
       - notContains:
           path: spec.template.spec.containers[?(@.name == "node-agent")].env
           content:

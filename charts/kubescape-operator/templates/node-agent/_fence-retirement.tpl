@@ -17,7 +17,6 @@ Every name node-agent must agree on is here, in one place.
 {{- define "fenceRetirement.interface" -}}
 agentEnvRequestName: FENCE_RETIREMENT_NAME
 agentEnvReleaseName: FENCE_RELEASE_NAME
-agentEnvObjectSHA256: FENCE_OBJECT_SHA256
 agentEnvObjectSHA256Prefix: FENCE_OBJECT_SHA256_
 fenceArches: [amd64, arm64]
 agentEnvFenceGate: EXEC_RESTART_FENCE
@@ -31,6 +30,7 @@ revisionKey: releaseRevision
 objectKey: fenceObjectSHA256
 objectKeyPrefix: fenceObjectSHA256.
 daemonSetName: node-agent
+minAgentVersion: "0.3.395"
 {{- end -}}
 
 {{/*
@@ -100,7 +100,7 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- if ne .Values.ksNamespace .Release.Namespace -}}
     {{- fail "fenceRetirement requires ksNamespace to equal the release namespace" -}}
   {{- end -}}
-  {{- /* fenceBuild is deprecated and ignored: every node-agent image from v0.3.389 carries the fence
+  {{- /* fenceBuild is deprecated and ignored: every node-agent image from v0.3.395 carries the fence
        (dormant unless this chart enables it). The version guard below replaces it. */ -}}
   {{- if not (empty (index $s "enrollmentConfigMap")) -}}
     {{- fail "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: node-agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value. On each node provisioned from that enrollment, remove (or archive) the host directory /etc/kubescape/fence-retirement and then reboot, or replace the node: node-local provisioning refuses (fleet-managed) while that directory exists (README, Changing the fence object)" -}}
@@ -141,11 +141,12 @@ off. Fails rendering for every unsupported combination. Needs .Values and .Relea
   {{- if not (and (regexMatch "^[a-z0-9][a-z0-9._:/-]*$" $repo) (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*@sha256:[a-f0-9]{64}$" $tag)) -}}
     {{- fail "fenceRetirement requires a digest-pinned node-agent image: nodeAgent.image.tag must have the form <tag>@sha256:<64 lowercase hex characters>" -}}
   {{- end -}}
-  {{- /* A version tag must be a release with the fence (v0.3.389 and later); a non-version tag (a custom
-       build) is not checked here, the declared fenceObjectSHA256 and node-agent's start check cover it. */ -}}
+  {{- /* A version tag must be at least minAgentVersion: the first release that reads FENCE_OBJECT_SHA256_<ARCH>
+       and ships the fence for every architecture in fenceArches. A non-version tag (a custom build) is not checked
+       here, the declared fenceObjectSHA256 and node-agent's start check cover it. */ -}}
   {{- $version := regexFind "^v?[0-9]+\\.[0-9]+\\.[0-9]+" (first (splitList "@" $tag)) -}}
-  {{- if and $version (semverCompare "<0.3.389" $version) -}}
-    {{- fail (printf "fenceRetirement requires node-agent v0.3.389 or later (nodeAgent.image.tag %s): earlier images have no exec restart fence" (first (splitList "@" $tag))) -}}
+  {{- if and $version (semverCompare (printf "<%s" $i.minAgentVersion) $version) -}}
+    {{- fail (printf "fenceRetirement requires node-agent v%s or later (nodeAgent.image.tag %s): earlier images lack the per-architecture exec restart fence" $i.minAgentVersion (first (splitList "@" $tag))) -}}
   {{- end -}}
 true
 {{- end -}}
@@ -168,9 +169,8 @@ daemonSet: {{ $i.daemonSetName | quote }}
 {{/*
 node-agent env. The request and release names are static per release. FENCE_OBJECT_SHA256_<ARCH> (one per
 fenceObjectSHA256 entry) changes only with fenceObjectSHA256, that is with a new nodeAgent.image, which rolls the
-DaemonSet anyway; node-agent compares its own architecture's entry with the fence object it embeds. The scalar
-FENCE_OBJECT_SHA256 (the amd64 entry) is for node-agent v0.3.389, which reads only that name; it goes once the chart
-requires a node-agent that reads the per-architecture names.
+DaemonSet anyway; node-agent compares its own architecture's entry with the fence object it embeds. The version
+guard (minAgentVersion) admits only node-agent releases that read these per-architecture names.
 */}}
 {{- define "fenceRetirement.agentEnv" -}}
 {{- if include "fenceRetirement.enabled" . }}
@@ -186,10 +186,6 @@ requires a node-agent that reads the per-architecture names.
 - name: {{ printf "%s%s" $i.agentEnvObjectSHA256Prefix (upper $arch) }}
   value: {{ index $digests $arch | quote }}
 {{- end }}
-{{- end }}
-{{- if hasKey $digests "amd64" }}
-- name: {{ $i.agentEnvObjectSHA256 }}
-  value: {{ index $digests "amd64" | quote }}
 {{- end }}
 - name: {{ $i.agentEnvFenceGate }}
   value: "enabled"
