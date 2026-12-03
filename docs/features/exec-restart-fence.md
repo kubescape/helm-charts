@@ -50,7 +50,7 @@ have separate requirements. On each node:
 
 | Requirement | Check on the host | If missing |
 |---|---|---|
-| x86_64 | `uname -m` | no engine: Ready False `KernelNotQualified`, exec not enforced |
+| x86_64, or aarch64 with Linux 6.0 or later | `uname -m`, `uname -r` | no engine: Ready False `KernelNotQualified`, exec not enforced |
 | readable vmlinux BTF | `test -r /sys/kernel/btf/vmlinux` | no engine: Ready False `KernelNotQualified` |
 | BPF LSM active | `cat /sys/kernel/security/lsm` lists `bpf` | no engine: Ready False `SharedEngineUnavailable` |
 | `ftrace_enabled=1`, no livepatch | `sysctl kernel.ftrace_enabled`; `ls /sys/kernel/livepatch` is empty | no engine: Ready False `SharedEngineUnavailable` |
@@ -60,7 +60,11 @@ have separate requirements. On each node:
 The fence object exists for amd64 and arm64, and the fence adds no
 requirement beyond the engine's. Where the engine runs but provisioning
 refuses the node as unsupported, exec policies are enforced while node-agent
-runs, without restart protection (`Degraded` `ExecFenceUnavailable`).
+runs, without restart protection (`Degraded` `ExecFenceUnavailable`). A
+refusal over an existing graph it cannot use (for example `unadoptable-graph`
+or `stale-record`) is different: exec policies report Ready False
+`ExecFenceOrphaned`, and that graph can keep denying exec in Strict pods until
+a reboot.
 
 **Cluster and tooling.**
 

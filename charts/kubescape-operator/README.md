@@ -210,9 +210,10 @@ the new digest. An acknowledgement of an earlier change therefore never approves
 a later one, and acknowledging one architecture never approves another. The
 node roll below then covers only that architecture's nodes. Removing a stored
 architecture's entry is guarded too: it renders only when
-`acknowledgeNodeCycling.<arch>` names the removed digest, because node-agent on
-those nodes then runs without the fence and any graph armed there keeps
-denying Strict exec until those nodes reboot or are replaced. Set an entry for each
+`acknowledgeNodeCycling.<arch>` names the removed digest: node-agent on those
+nodes keeps its fence but reports `Degraded` `ExecFenceObjectMismatch`, and the
+chart no longer guards a change of that architecture's fence object, so a later
+unguarded change would deny Strict exec there until those nodes reboot. Set an entry for each
 architecture your nodes run.
 
 Limits of the guard:

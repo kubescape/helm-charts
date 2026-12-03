@@ -241,13 +241,13 @@ then passes. It does not run on `helm rollback` (no render). Needs .Values and .
         {{- end -}}
       {{- end -}}
     {{- else -}}
-      {{- /* Removing a stored architecture leaves its nodes' graphs without an owner. */ -}}
+      {{- /* Removing a stored architecture keeps its nodes' fence (node-agent reports ExecFenceObjectMismatch) but ends the guard's coverage of that architecture's object. */ -}}
       {{- $old := dig "data" (printf "%s%s" $i.objectKeyPrefix $arch) "" $live | toString -}}
       {{- if and (eq $old "") (eq $arch "amd64") -}}
         {{- $old = dig "data" $i.objectKey "" $live | toString -}}
       {{- end -}}
       {{- if and (regexMatch "^[a-f0-9]{64}$" $old) (ne (toString (get $ack $arch)) $old) -}}
-        {{- fail (printf "fenceRetirement: the %s entry of fenceObjectSHA256 is removed (stored %s). node-agent on %s nodes then runs without the fence, so a fence graph armed there stays without an owner and denies every exec in a Strict pod until that node reboots or is replaced. Plan a node-group roll (README, Changing the fence object), then set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.%s=%s (the removed digest)" $arch $old $arch $arch $old) -}}
+        {{- fail (printf "fenceRetirement: the %s entry of fenceObjectSHA256 is removed (stored %[2]s). node-agent on %[1]s nodes keeps its fence but reports Degraded ExecFenceObjectMismatch, and this chart no longer guards a change of the %[1]s fence object: an unguarded change leaves each %[1]s node's armed graph unadoptable, so every exec in a Strict pod is denied until that node reboots. Keep the entry, or set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.%[1]s=%[2]s (the removed digest)" $arch $old) -}}
       {{- end -}}
     {{- end -}}
   {{- end -}}
