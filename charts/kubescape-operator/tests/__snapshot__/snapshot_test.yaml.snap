@@ -6572,24 +6572,6 @@ all capabilities:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -8062,28 +8044,35 @@ all capabilities:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -8091,10 +8080,6 @@ all capabilities:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -8109,21 +8094,18 @@ all capabilities:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -8900,24 +8882,6 @@ all capabilities:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -14768,7 +14732,7 @@ autoscaler mode with sbom sidecar:
   52: |
     apiVersion: v1
     data:
-      daemonset-template.yaml: "apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: \"{{ .Name }}\"\n  namespace: kubescape\n  annotations:\n    \n  labels:\n    helm.sh/chart: kubescape-operator-1.42.2\n    app.kubernetes.io/name: kubescape-operator\n    app.kubernetes.io/instance: RELEASE-NAME\n    app.kubernetes.io/component: node-agent\n    app.kubernetes.io/version: \"1.42.0\"\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/part-of: kubescape\n    app: node-agent\n    tier: ks-control-plane\n    kubescape.io/ignore: \"true\"\n    kubescape.io/tier: \"core\"\n    kubescape.io/managed-by: operator-autoscaler\n    kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\nspec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: kubescape-operator\n      app.kubernetes.io/instance: RELEASE-NAME\n      app.kubernetes.io/component: node-agent\n      kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\n  template:\n    metadata:\n      annotations:\n        \n        checksum/node-agent-config: b0030bb0af3d36e6ec5209016ac14b791922cca2bb18de747cde4e53e08701e8\n        checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e\n        checksum/cloud-config: cda6c40e2c1f601ba6aa0db366be6f06cd63901b58189e0b7a1ea0021ec6bd15\n      labels:\n        helm.sh/chart: kubescape-operator-1.42.2\n        app.kubernetes.io/name: kubescape-operator\n        app.kubernetes.io/instance: RELEASE-NAME\n        app.kubernetes.io/component: node-agent\n        app.kubernetes.io/version: \"1.42.0\"\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/part-of: kubescape\n        app: node-agent\n        tier: ks-control-plane\n        kubescape.io/ignore: \"true\"\n        kubescape.io/tier: \"core\"\n        kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\n    spec:\n      securityContext:\n        appArmorProfile:\n          type: Unconfined\n      priorityClassName: kubescape-critical\n      serviceAccountName: node-agent\n      automountServiceAccountToken: true\n      hostPID: true\n      volumes:\n      \n      - name: kubescape-api-token\n        projected:\n          sources:\n            - serviceAccountToken:\n                audience: \"kubescape.io\"\n                expirationSeconds: 3600\n                path: token\n      - hostPath:\n          path: /\n        name: host\n      - hostPath:\n          path: /var/lib/kubelet\n        name: kubeletdir\n      - hostPath:\n          path: /run\n        name: run\n      - hostPath:\n          path: /var\n        name: var\n      - hostPath:\n          path: /sys/fs/cgroup\n        name: cgroup\n      - hostPath:\n          path: /lib/modules\n        name: modules\n      - hostPath:\n          path: /sys/fs/bpf\n        name: bpffs\n      - hostPath:\n          path: /sys/kernel/debug\n        name: debugfs\n      - hostPath:\n          path: /boot\n        name: boot\n      - emptyDir: null\n        name: data\n      - emptyDir: null\n        name: profiles\n      - hostPath:\n          path: /\n          type: Directory\n        name: host-filesystem\n      - emptyDir:\n          medium: Memory\n          sizeLimit: 10Mi\n        name: sbom-comm\n      - emptyDir: {}\n        name: sbom-scanner-tmp\n      - name: cloud-secret\n        secret:\n          secretName: cloud-secret\n      - name: ks-cloud-config\n        configMap:\n          name: ks-cloud-config\n          items:\n            - key: \"clusterData\"\n              path: \"clusterData.json\"\n      - name: config\n        configMap:\n          name: node-agent\n          items:\n            - key: \"config.json\"\n              path: \"config.json\"\n      containers:\n      \n      - name: sbom-scanner\n        image: \"quay.io/kubescape/node-agent:v0.3.310\"\n        imagePullPolicy: IfNotPresent\n        command: \n          - /usr/bin/sbom-scanner\n        securityContext:\n          runAsUser: 0\n          runAsGroup: 0\n          allowPrivilegeEscalation: false\n          readOnlyRootFilesystem: true\n          capabilities:\n            drop: [\"ALL\"]\n        resources:\n          limits:\n            cpu: 1000m\n            memory: 4Gi\n          requests:\n            cpu: 50m\n            memory: 256Mi\n        env:\n          - name: GOMEMLIMIT\n            value: \"3276MiB\"\n          - name: SOCKET_PATH\n            value: \"/sbom-comm/scanner.sock\"\n          - name: HOST_ROOT\n            value: \"/host\"\n          - name: NODE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n          - name: POD_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.name\n          - name: NAMESPACE\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.namespace\n          - name: CLUSTER_NAME\n            value: \"kind-kind\"\n        volumeMounts:\n          - mountPath: /sbom-comm\n            name: sbom-comm\n          - mountPath: /host\n            name: host\n            readOnly: true\n          - mountPath: /tmp\n            name: sbom-scanner-tmp\n      \n      - name: node-agent\n        image: \"quay.io/kubescape/node-agent:v0.3.310\"\n        imagePullPolicy: IfNotPresent\n        livenessProbe:\n          httpGet:\n            path: /livez\n            port: 7888\n          periodSeconds: 3\n        readinessProbe:\n          httpGet:\n            path: /readyz\n            port: 7888\n          periodSeconds: 3\n        startupProbe:\n          httpGet:\n            path: /readyz\n            port: 7888\n          periodSeconds: 10\n          failureThreshold: 30\n          timeoutSeconds: 1\n        resources:\n          \n          requests:\n            cpu: \"{{ .Resources.Requests.CPU }}\"\n            memory: \"{{ .Resources.Requests.Memory }}\"\n          limits:\n            cpu: \"{{ .Resources.Limits.CPU }}\"\n            memory: \"{{ .Resources.Limits.Memory }}\"\n        env:\n          \n          - name: GOMEMLIMIT\n            value: \"{{ .GoMemLimit }}\"\n          - name: HOST_ROOT\n            value: \"/host\"\n          - name: KS_LOGGER_LEVEL\n            value: \"info\"\n          - name: KS_LOGGER_NAME\n            value: \"zap\"\n          - name: SBOM_SCANNER_SOCKET\n            value: \"/sbom-comm/scanner.sock\"\n          - name: SCANNER_MEMORY_LIMIT\n            value: \"4Gi\"\n          - name: NODE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n          - name: POD_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.name\n          - name: NAMESPACE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.namespace\n          - name: KUBELET_ROOT\n            value: \"/var/lib/kubelet\"\n          - name: AGENT_VERSION\n            value: \"v0.3.310\"\n          - name: API_URL\n            value: \"https://api.armosec.io\"\n          - name: NodeName\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n        securityContext:\n          runAsUser: 0\n          privileged: false\n          capabilities:\n            add:\n              - SYS_ADMIN\n              - SYS_PTRACE\n              - NET_ADMIN\n              - SYSLOG\n              - SYS_RESOURCE\n              - IPC_LOCK\n              - NET_RAW\n          seLinuxOptions:\n            type: \"{{ .SELinuxType }}\"\n        volumeMounts:\n          - name: kubescape-api-token\n            mountPath: /var/run/secrets/kubescape.io/api-token\n            readOnly: true\n          - mountPath: /host\n            name: host\n            readOnly: true\n          - mountPath: /var/lib/kubelet\n            name: kubeletdir\n          - mountPath: /run\n            name: run\n          - mountPath: /var\n            name: var\n            readOnly: true\n          - mountPath: /lib/modules\n            name: modules\n            readOnly: true\n          - mountPath: /sys/kernel/debug\n            name: debugfs\n          - mountPath: /sys/fs/cgroup\n            name: cgroup\n            readOnly: true\n          - mountPath: /sys/fs/bpf\n            name: bpffs\n          - mountPath: /data\n            name: data\n          - mountPath: /profiles\n            name: profiles\n          - mountPath: /boot\n            name: boot\n            readOnly: true\n          - name: sbom-comm\n            mountPath: /sbom-comm\n          - name: cloud-secret\n            mountPath: /etc/credentials\n            readOnly: true\n          - name: ks-cloud-config\n            mountPath: /etc/config/clusterData.json\n            readOnly: true\n            subPath: \"clusterData.json\"\n          - name: config\n            mountPath: /etc/config/config.json\n            readOnly: true\n            subPath: \"config.json\"\n      nodeSelector:\n        kubernetes.io/os: linux\n      {{- if not .IsDefaultGroup }}\n        {{ .NodeGroupLabelKey }}: \"{{ .NodeGroupLabel }}\"\n      {{- end }}\n      affinity:\n      {{- if .IsDefaultGroup }}\n        nodeAffinity:\n          requiredDuringSchedulingIgnoredDuringExecution:\n            nodeSelectorTerms:\n            - matchExpressions:\n              - key: {{ .NodeGroupLabelKey }}\n                operator: DoesNotExist\n      {{- else }}\n      \n        nodeAffinity:\n          requiredDuringSchedulingIgnoredDuringExecution:\n            nodeSelectorTerms:\n            - matchExpressions:\n              - key: kubernetes.io/os\n                operator: In\n                values:\n                - linux\n      {{- end }}\n      tolerations:\n"
+      daemonset-template.yaml: "apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: \"{{ .Name }}\"\n  namespace: kubescape\n  annotations:\n    \n  labels:\n    helm.sh/chart: kubescape-operator-1.42.2\n    app.kubernetes.io/name: kubescape-operator\n    app.kubernetes.io/instance: RELEASE-NAME\n    app.kubernetes.io/component: node-agent\n    app.kubernetes.io/version: \"1.42.0\"\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/part-of: kubescape\n    app: node-agent\n    tier: ks-control-plane\n    kubescape.io/ignore: \"true\"\n    kubescape.io/tier: \"core\"\n    kubescape.io/managed-by: operator-autoscaler\n    kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\nspec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: kubescape-operator\n      app.kubernetes.io/instance: RELEASE-NAME\n      app.kubernetes.io/component: node-agent\n      kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\n  template:\n    metadata:\n      annotations:\n        \n        checksum/node-agent-config: b0030bb0af3d36e6ec5209016ac14b791922cca2bb18de747cde4e53e08701e8\n        checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e\n        checksum/cloud-config: cda6c40e2c1f601ba6aa0db366be6f06cd63901b58189e0b7a1ea0021ec6bd15\n        container.apparmor.security.beta.kubernetes.io/node-agent: unconfined\n      labels:\n        helm.sh/chart: kubescape-operator-1.42.2\n        app.kubernetes.io/name: kubescape-operator\n        app.kubernetes.io/instance: RELEASE-NAME\n        app.kubernetes.io/component: node-agent\n        app.kubernetes.io/version: \"1.42.0\"\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/part-of: kubescape\n        app: node-agent\n        tier: ks-control-plane\n        kubescape.io/ignore: \"true\"\n        kubescape.io/tier: \"core\"\n        kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\n    spec:\n      securityContext:\n      priorityClassName: kubescape-critical\n      serviceAccountName: node-agent\n      automountServiceAccountToken: true\n      hostPID: true\n      volumes:\n      \n      - name: kubescape-api-token\n        projected:\n          sources:\n            - serviceAccountToken:\n                audience: \"kubescape.io\"\n                expirationSeconds: 3600\n                path: token\n      - hostPath:\n          path: /\n        name: host\n      - hostPath:\n          path: /var/lib/kubelet\n        name: kubeletdir\n      - hostPath:\n          path: /run\n        name: run\n      - hostPath:\n          path: /var\n        name: var\n      - hostPath:\n          path: /sys/fs/cgroup\n        name: cgroup\n      - hostPath:\n          path: /lib/modules\n        name: modules\n      - hostPath:\n          path: /sys/fs/bpf\n        name: bpffs\n      - hostPath:\n          path: /sys/kernel/debug\n        name: debugfs\n      - hostPath:\n          path: /boot\n        name: boot\n      - emptyDir: null\n        name: data\n      - emptyDir: null\n        name: profiles\n      - hostPath:\n          path: /\n          type: Directory\n        name: host-filesystem\n      - emptyDir:\n          medium: Memory\n          sizeLimit: 10Mi\n        name: sbom-comm\n      - emptyDir: {}\n        name: sbom-scanner-tmp\n      - name: cloud-secret\n        secret:\n          secretName: cloud-secret\n      - name: ks-cloud-config\n        configMap:\n          name: ks-cloud-config\n          items:\n            - key: \"clusterData\"\n              path: \"clusterData.json\"\n      - name: config\n        configMap:\n          name: node-agent\n          items:\n            - key: \"config.json\"\n              path: \"config.json\"\n      containers:\n      \n      - name: sbom-scanner\n        image: \"quay.io/kubescape/node-agent:v0.3.310\"\n        imagePullPolicy: IfNotPresent\n        command: \n          - /usr/bin/sbom-scanner\n        securityContext:\n          runAsUser: 0\n          runAsGroup: 0\n          allowPrivilegeEscalation: false\n          readOnlyRootFilesystem: true\n          capabilities:\n            drop: [\"ALL\"]\n        resources:\n          limits:\n            cpu: 1000m\n            memory: 4Gi\n          requests:\n            cpu: 50m\n            memory: 256Mi\n        env:\n          - name: GOMEMLIMIT\n            value: \"3276MiB\"\n          - name: SOCKET_PATH\n            value: \"/sbom-comm/scanner.sock\"\n          - name: HOST_ROOT\n            value: \"/host\"\n          - name: NODE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n          - name: POD_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.name\n          - name: NAMESPACE\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.namespace\n          - name: CLUSTER_NAME\n            value: \"kind-kind\"\n        volumeMounts:\n          - mountPath: /sbom-comm\n            name: sbom-comm\n          - mountPath: /host\n            name: host\n            readOnly: true\n          - mountPath: /tmp\n            name: sbom-scanner-tmp\n      \n      - name: node-agent\n        image: \"quay.io/kubescape/node-agent:v0.3.310\"\n        imagePullPolicy: IfNotPresent\n        livenessProbe:\n          httpGet:\n            path: /livez\n            port: 7888\n          periodSeconds: 3\n        readinessProbe:\n          httpGet:\n            path: /readyz\n            port: 7888\n          periodSeconds: 3\n        startupProbe:\n          httpGet:\n            path: /readyz\n            port: 7888\n          periodSeconds: 10\n          failureThreshold: 30\n          timeoutSeconds: 1\n        resources:\n          \n          requests:\n            cpu: \"{{ .Resources.Requests.CPU }}\"\n            memory: \"{{ .Resources.Requests.Memory }}\"\n          limits:\n            cpu: \"{{ .Resources.Limits.CPU }}\"\n            memory: \"{{ .Resources.Limits.Memory }}\"\n        env:\n          \n          - name: GOMEMLIMIT\n            value: \"{{ .GoMemLimit }}\"\n          - name: HOST_ROOT\n            value: \"/host\"\n          - name: KS_LOGGER_LEVEL\n            value: \"info\"\n          - name: KS_LOGGER_NAME\n            value: \"zap\"\n          - name: SBOM_SCANNER_SOCKET\n            value: \"/sbom-comm/scanner.sock\"\n          - name: SCANNER_MEMORY_LIMIT\n            value: \"4Gi\"\n          - name: NODE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n          - name: POD_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.name\n          - name: NAMESPACE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.namespace\n          - name: KUBELET_ROOT\n            value: \"/var/lib/kubelet\"\n          - name: AGENT_VERSION\n            value: \"v0.3.310\"\n          - name: API_URL\n            value: \"https://api.armosec.io\"\n          - name: NodeName\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n        securityContext:\n          runAsUser: 0\n          privileged: false\n          capabilities:\n            add:\n              - SYS_ADMIN\n              - SYS_PTRACE\n              - NET_ADMIN\n              - SYSLOG\n              - SYS_RESOURCE\n              - IPC_LOCK\n              - NET_RAW\n          seLinuxOptions:\n            type: \"{{ .SELinuxType }}\"\n        volumeMounts:\n          - name: kubescape-api-token\n            mountPath: /var/run/secrets/kubescape.io/api-token\n            readOnly: true\n          - mountPath: /host\n            name: host\n            readOnly: true\n          - mountPath: /var/lib/kubelet\n            name: kubeletdir\n          - mountPath: /run\n            name: run\n          - mountPath: /var\n            name: var\n            readOnly: true\n          - mountPath: /lib/modules\n            name: modules\n            readOnly: true\n          - mountPath: /sys/kernel/debug\n            name: debugfs\n          - mountPath: /sys/fs/cgroup\n            name: cgroup\n            readOnly: true\n          - mountPath: /sys/fs/bpf\n            name: bpffs\n          - mountPath: /data\n            name: data\n          - mountPath: /profiles\n            name: profiles\n          - mountPath: /boot\n            name: boot\n            readOnly: true\n          - name: sbom-comm\n            mountPath: /sbom-comm\n          - name: cloud-secret\n            mountPath: /etc/credentials\n            readOnly: true\n          - name: ks-cloud-config\n            mountPath: /etc/config/clusterData.json\n            readOnly: true\n            subPath: \"clusterData.json\"\n          - name: config\n            mountPath: /etc/config/config.json\n            readOnly: true\n            subPath: \"config.json\"\n      nodeSelector:\n        kubernetes.io/os: linux\n      {{- if not .IsDefaultGroup }}\n        {{ .NodeGroupLabelKey }}: \"{{ .NodeGroupLabel }}\"\n      {{- end }}\n      affinity:\n      {{- if .IsDefaultGroup }}\n        nodeAffinity:\n          requiredDuringSchedulingIgnoredDuringExecution:\n            nodeSelectorTerms:\n            - matchExpressions:\n              - key: {{ .NodeGroupLabelKey }}\n                operator: DoesNotExist\n      {{- else }}\n      \n        nodeAffinity:\n          requiredDuringSchedulingIgnoredDuringExecution:\n            nodeSelectorTerms:\n            - matchExpressions:\n              - key: kubernetes.io/os\n                operator: In\n                values:\n                - linux\n      {{- end }}\n      tolerations:\n"
     kind: ConfigMap
     metadata:
       annotations: null
@@ -16555,24 +16519,6 @@ autoscaler mode with sbom sidecar:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -18045,28 +17991,35 @@ autoscaler mode with sbom sidecar:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -18074,10 +18027,6 @@ autoscaler mode with sbom sidecar:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -18092,21 +18041,18 @@ autoscaler mode with sbom sidecar:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -18883,24 +18829,6 @@ autoscaler mode with sbom sidecar:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -24600,7 +24528,7 @@ autoscaler mode without sbom sidecar:
   52: |
     apiVersion: v1
     data:
-      daemonset-template.yaml: "apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: \"{{ .Name }}\"\n  namespace: kubescape\n  annotations:\n    \n  labels:\n    helm.sh/chart: kubescape-operator-1.42.2\n    app.kubernetes.io/name: kubescape-operator\n    app.kubernetes.io/instance: RELEASE-NAME\n    app.kubernetes.io/component: node-agent\n    app.kubernetes.io/version: \"1.42.0\"\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/part-of: kubescape\n    app: node-agent\n    tier: ks-control-plane\n    kubescape.io/ignore: \"true\"\n    kubescape.io/tier: \"core\"\n    kubescape.io/managed-by: operator-autoscaler\n    kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\nspec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: kubescape-operator\n      app.kubernetes.io/instance: RELEASE-NAME\n      app.kubernetes.io/component: node-agent\n      kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\n  template:\n    metadata:\n      annotations:\n        \n        checksum/node-agent-config: b0030bb0af3d36e6ec5209016ac14b791922cca2bb18de747cde4e53e08701e8\n        checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e\n        checksum/cloud-config: cda6c40e2c1f601ba6aa0db366be6f06cd63901b58189e0b7a1ea0021ec6bd15\n      labels:\n        helm.sh/chart: kubescape-operator-1.42.2\n        app.kubernetes.io/name: kubescape-operator\n        app.kubernetes.io/instance: RELEASE-NAME\n        app.kubernetes.io/component: node-agent\n        app.kubernetes.io/version: \"1.42.0\"\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/part-of: kubescape\n        app: node-agent\n        tier: ks-control-plane\n        kubescape.io/ignore: \"true\"\n        kubescape.io/tier: \"core\"\n        kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\n    spec:\n      securityContext:\n        appArmorProfile:\n          type: Unconfined\n      priorityClassName: kubescape-critical\n      serviceAccountName: node-agent\n      automountServiceAccountToken: true\n      hostPID: true\n      volumes:\n      \n      - name: kubescape-api-token\n        projected:\n          sources:\n            - serviceAccountToken:\n                audience: \"kubescape.io\"\n                expirationSeconds: 3600\n                path: token\n      - hostPath:\n          path: /\n        name: host\n      - hostPath:\n          path: /var/lib/kubelet\n        name: kubeletdir\n      - hostPath:\n          path: /run\n        name: run\n      - hostPath:\n          path: /var\n        name: var\n      - hostPath:\n          path: /sys/fs/cgroup\n        name: cgroup\n      - hostPath:\n          path: /lib/modules\n        name: modules\n      - hostPath:\n          path: /sys/fs/bpf\n        name: bpffs\n      - hostPath:\n          path: /sys/kernel/debug\n        name: debugfs\n      - hostPath:\n          path: /boot\n        name: boot\n      - emptyDir: null\n        name: data\n      - emptyDir: null\n        name: profiles\n      - hostPath:\n          path: /\n          type: Directory\n        name: host-filesystem\n      - name: cloud-secret\n        secret:\n          secretName: cloud-secret\n      - name: ks-cloud-config\n        configMap:\n          name: ks-cloud-config\n          items:\n            - key: \"clusterData\"\n              path: \"clusterData.json\"\n      - name: config\n        configMap:\n          name: node-agent\n          items:\n            - key: \"config.json\"\n              path: \"config.json\"\n      containers:\n      \n      - name: node-agent\n        image: \"quay.io/kubescape/node-agent:v0.3.310\"\n        imagePullPolicy: IfNotPresent\n        livenessProbe:\n          httpGet:\n            path: /livez\n            port: 7888\n          periodSeconds: 3\n        readinessProbe:\n          httpGet:\n            path: /readyz\n            port: 7888\n          periodSeconds: 3\n        startupProbe:\n          httpGet:\n            path: /readyz\n            port: 7888\n          periodSeconds: 10\n          failureThreshold: 30\n          timeoutSeconds: 1\n        resources:\n          \n          requests:\n            cpu: \"{{ .Resources.Requests.CPU }}\"\n            memory: \"{{ .Resources.Requests.Memory }}\"\n          limits:\n            cpu: \"{{ .Resources.Limits.CPU }}\"\n            memory: \"{{ .Resources.Limits.Memory }}\"\n        env:\n          \n          - name: GOMEMLIMIT\n            value: \"{{ .GoMemLimit }}\"\n          - name: HOST_ROOT\n            value: \"/host\"\n          - name: KS_LOGGER_LEVEL\n            value: \"info\"\n          - name: KS_LOGGER_NAME\n            value: \"zap\"\n          - name: NODE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n          - name: POD_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.name\n          - name: NAMESPACE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.namespace\n          - name: KUBELET_ROOT\n            value: \"/var/lib/kubelet\"\n          - name: AGENT_VERSION\n            value: \"v0.3.310\"\n          - name: API_URL\n            value: \"https://api.armosec.io\"\n          - name: NodeName\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n        securityContext:\n          runAsUser: 0\n          privileged: false\n          capabilities:\n            add:\n              - SYS_ADMIN\n              - SYS_PTRACE\n              - NET_ADMIN\n              - SYSLOG\n              - SYS_RESOURCE\n              - IPC_LOCK\n              - NET_RAW\n          seLinuxOptions:\n            type: \"{{ .SELinuxType }}\"\n        volumeMounts:\n          - name: kubescape-api-token\n            mountPath: /var/run/secrets/kubescape.io/api-token\n            readOnly: true\n          - mountPath: /host\n            name: host\n            readOnly: true\n          - mountPath: /var/lib/kubelet\n            name: kubeletdir\n          - mountPath: /run\n            name: run\n          - mountPath: /var\n            name: var\n            readOnly: true\n          - mountPath: /lib/modules\n            name: modules\n            readOnly: true\n          - mountPath: /sys/kernel/debug\n            name: debugfs\n          - mountPath: /sys/fs/cgroup\n            name: cgroup\n            readOnly: true\n          - mountPath: /sys/fs/bpf\n            name: bpffs\n          - mountPath: /data\n            name: data\n          - mountPath: /profiles\n            name: profiles\n          - mountPath: /boot\n            name: boot\n            readOnly: true\n          - name: cloud-secret\n            mountPath: /etc/credentials\n            readOnly: true\n          - name: ks-cloud-config\n            mountPath: /etc/config/clusterData.json\n            readOnly: true\n            subPath: \"clusterData.json\"\n          - name: config\n            mountPath: /etc/config/config.json\n            readOnly: true\n            subPath: \"config.json\"\n      nodeSelector:\n        kubernetes.io/os: linux\n      {{- if not .IsDefaultGroup }}\n        {{ .NodeGroupLabelKey }}: \"{{ .NodeGroupLabel }}\"\n      {{- end }}\n      affinity:\n      {{- if .IsDefaultGroup }}\n        nodeAffinity:\n          requiredDuringSchedulingIgnoredDuringExecution:\n            nodeSelectorTerms:\n            - matchExpressions:\n              - key: {{ .NodeGroupLabelKey }}\n                operator: DoesNotExist\n      {{- else }}\n      \n        nodeAffinity:\n          requiredDuringSchedulingIgnoredDuringExecution:\n            nodeSelectorTerms:\n            - matchExpressions:\n              - key: kubernetes.io/os\n                operator: In\n                values:\n                - linux\n      {{- end }}\n      tolerations:\n"
+      daemonset-template.yaml: "apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: \"{{ .Name }}\"\n  namespace: kubescape\n  annotations:\n    \n  labels:\n    helm.sh/chart: kubescape-operator-1.42.2\n    app.kubernetes.io/name: kubescape-operator\n    app.kubernetes.io/instance: RELEASE-NAME\n    app.kubernetes.io/component: node-agent\n    app.kubernetes.io/version: \"1.42.0\"\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/part-of: kubescape\n    app: node-agent\n    tier: ks-control-plane\n    kubescape.io/ignore: \"true\"\n    kubescape.io/tier: \"core\"\n    kubescape.io/managed-by: operator-autoscaler\n    kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\nspec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: kubescape-operator\n      app.kubernetes.io/instance: RELEASE-NAME\n      app.kubernetes.io/component: node-agent\n      kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\n  template:\n    metadata:\n      annotations:\n        \n        checksum/node-agent-config: b0030bb0af3d36e6ec5209016ac14b791922cca2bb18de747cde4e53e08701e8\n        checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e\n        checksum/cloud-config: cda6c40e2c1f601ba6aa0db366be6f06cd63901b58189e0b7a1ea0021ec6bd15\n        container.apparmor.security.beta.kubernetes.io/node-agent: unconfined\n      labels:\n        helm.sh/chart: kubescape-operator-1.42.2\n        app.kubernetes.io/name: kubescape-operator\n        app.kubernetes.io/instance: RELEASE-NAME\n        app.kubernetes.io/component: node-agent\n        app.kubernetes.io/version: \"1.42.0\"\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/part-of: kubescape\n        app: node-agent\n        tier: ks-control-plane\n        kubescape.io/ignore: \"true\"\n        kubescape.io/tier: \"core\"\n        kubescape.io/node-group: \"{{ .NodeGroupLabel }}\"\n    spec:\n      securityContext:\n      priorityClassName: kubescape-critical\n      serviceAccountName: node-agent\n      automountServiceAccountToken: true\n      hostPID: true\n      volumes:\n      \n      - name: kubescape-api-token\n        projected:\n          sources:\n            - serviceAccountToken:\n                audience: \"kubescape.io\"\n                expirationSeconds: 3600\n                path: token\n      - hostPath:\n          path: /\n        name: host\n      - hostPath:\n          path: /var/lib/kubelet\n        name: kubeletdir\n      - hostPath:\n          path: /run\n        name: run\n      - hostPath:\n          path: /var\n        name: var\n      - hostPath:\n          path: /sys/fs/cgroup\n        name: cgroup\n      - hostPath:\n          path: /lib/modules\n        name: modules\n      - hostPath:\n          path: /sys/fs/bpf\n        name: bpffs\n      - hostPath:\n          path: /sys/kernel/debug\n        name: debugfs\n      - hostPath:\n          path: /boot\n        name: boot\n      - emptyDir: null\n        name: data\n      - emptyDir: null\n        name: profiles\n      - hostPath:\n          path: /\n          type: Directory\n        name: host-filesystem\n      - name: cloud-secret\n        secret:\n          secretName: cloud-secret\n      - name: ks-cloud-config\n        configMap:\n          name: ks-cloud-config\n          items:\n            - key: \"clusterData\"\n              path: \"clusterData.json\"\n      - name: config\n        configMap:\n          name: node-agent\n          items:\n            - key: \"config.json\"\n              path: \"config.json\"\n      containers:\n      \n      - name: node-agent\n        image: \"quay.io/kubescape/node-agent:v0.3.310\"\n        imagePullPolicy: IfNotPresent\n        livenessProbe:\n          httpGet:\n            path: /livez\n            port: 7888\n          periodSeconds: 3\n        readinessProbe:\n          httpGet:\n            path: /readyz\n            port: 7888\n          periodSeconds: 3\n        startupProbe:\n          httpGet:\n            path: /readyz\n            port: 7888\n          periodSeconds: 10\n          failureThreshold: 30\n          timeoutSeconds: 1\n        resources:\n          \n          requests:\n            cpu: \"{{ .Resources.Requests.CPU }}\"\n            memory: \"{{ .Resources.Requests.Memory }}\"\n          limits:\n            cpu: \"{{ .Resources.Limits.CPU }}\"\n            memory: \"{{ .Resources.Limits.Memory }}\"\n        env:\n          \n          - name: GOMEMLIMIT\n            value: \"{{ .GoMemLimit }}\"\n          - name: HOST_ROOT\n            value: \"/host\"\n          - name: KS_LOGGER_LEVEL\n            value: \"info\"\n          - name: KS_LOGGER_NAME\n            value: \"zap\"\n          - name: NODE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n          - name: POD_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.name\n          - name: NAMESPACE_NAME\n            valueFrom:\n              fieldRef:\n                fieldPath: metadata.namespace\n          - name: KUBELET_ROOT\n            value: \"/var/lib/kubelet\"\n          - name: AGENT_VERSION\n            value: \"v0.3.310\"\n          - name: API_URL\n            value: \"https://api.armosec.io\"\n          - name: NodeName\n            valueFrom:\n              fieldRef:\n                fieldPath: spec.nodeName\n        securityContext:\n          runAsUser: 0\n          privileged: false\n          capabilities:\n            add:\n              - SYS_ADMIN\n              - SYS_PTRACE\n              - NET_ADMIN\n              - SYSLOG\n              - SYS_RESOURCE\n              - IPC_LOCK\n              - NET_RAW\n          seLinuxOptions:\n            type: \"{{ .SELinuxType }}\"\n        volumeMounts:\n          - name: kubescape-api-token\n            mountPath: /var/run/secrets/kubescape.io/api-token\n            readOnly: true\n          - mountPath: /host\n            name: host\n            readOnly: true\n          - mountPath: /var/lib/kubelet\n            name: kubeletdir\n          - mountPath: /run\n            name: run\n          - mountPath: /var\n            name: var\n            readOnly: true\n          - mountPath: /lib/modules\n            name: modules\n            readOnly: true\n          - mountPath: /sys/kernel/debug\n            name: debugfs\n          - mountPath: /sys/fs/cgroup\n            name: cgroup\n            readOnly: true\n          - mountPath: /sys/fs/bpf\n            name: bpffs\n          - mountPath: /data\n            name: data\n          - mountPath: /profiles\n            name: profiles\n          - mountPath: /boot\n            name: boot\n            readOnly: true\n          - name: cloud-secret\n            mountPath: /etc/credentials\n            readOnly: true\n          - name: ks-cloud-config\n            mountPath: /etc/config/clusterData.json\n            readOnly: true\n            subPath: \"clusterData.json\"\n          - name: config\n            mountPath: /etc/config/config.json\n            readOnly: true\n            subPath: \"config.json\"\n      nodeSelector:\n        kubernetes.io/os: linux\n      {{- if not .IsDefaultGroup }}\n        {{ .NodeGroupLabelKey }}: \"{{ .NodeGroupLabel }}\"\n      {{- end }}\n      affinity:\n      {{- if .IsDefaultGroup }}\n        nodeAffinity:\n          requiredDuringSchedulingIgnoredDuringExecution:\n            nodeSelectorTerms:\n            - matchExpressions:\n              - key: {{ .NodeGroupLabelKey }}\n                operator: DoesNotExist\n      {{- else }}\n      \n        nodeAffinity:\n          requiredDuringSchedulingIgnoredDuringExecution:\n            nodeSelectorTerms:\n            - matchExpressions:\n              - key: kubernetes.io/os\n                operator: In\n                values:\n                - linux\n      {{- end }}\n      tolerations:\n"
     kind: ConfigMap
     metadata:
       annotations: null
@@ -26387,24 +26315,6 @@ autoscaler mode without sbom sidecar:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -27877,28 +27787,35 @@ autoscaler mode without sbom sidecar:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -27906,10 +27823,6 @@ autoscaler mode without sbom sidecar:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -27924,21 +27837,18 @@ autoscaler mode without sbom sidecar:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -28715,24 +28625,6 @@ autoscaler mode without sbom sidecar:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -38690,6 +38582,7 @@ default capabilities:
             checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e
             checksum/node-agent-config: 5e9e37c2b27ffe4ef7df22d4299f777efbaa11b8d2cc2f562cda827b72872b21
             checksum/proxy-config: 7dc403b86bd9a04e0b8c5ceafc8c3fd37e389443aa4426628d270b1b09e7a964
+            container.apparmor.security.beta.kubernetes.io/node-agent: unconfined
           labels:
             app: node-agent
             app.kubernetes.io/component: node-agent
@@ -38844,9 +38737,7 @@ default capabilities:
           nodeSelector:
             kubernetes.io/os: linux
           priorityClassName: kubescape-critical
-          securityContext:
-            appArmorProfile:
-              type: Unconfined
+          securityContext: null
           serviceAccountName: node-agent
           tolerations: null
           volumes:
@@ -41750,24 +41641,6 @@ default capabilities:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -43240,28 +43113,35 @@ default capabilities:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -43269,10 +43149,6 @@ default capabilities:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -43287,21 +43163,18 @@ default capabilities:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -44078,24 +43951,6 @@ default capabilities:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -51834,24 +51689,6 @@ disable otel:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -53324,28 +53161,35 @@ disable otel:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -53353,10 +53197,6 @@ disable otel:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -53371,21 +53211,18 @@ disable otel:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -54162,24 +53999,6 @@ disable otel:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -59806,6 +59625,7 @@ extra.backendStorageEnabled passthrough allows scanning capabilities:
             checksum/cloud-config: cda6c40e2c1f601ba6aa0db366be6f06cd63901b58189e0b7a1ea0021ec6bd15
             checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e
             checksum/node-agent-config: dab2f5401512d906a93c4dbe5dd0ae9788d668e05bf554259ea097a1c9d41053
+            container.apparmor.security.beta.kubernetes.io/node-agent: unconfined
           labels:
             app: node-agent
             app.kubernetes.io/component: node-agent
@@ -59948,9 +59768,7 @@ extra.backendStorageEnabled passthrough allows scanning capabilities:
           nodeSelector:
             kubernetes.io/os: linux
           priorityClassName: kubescape-critical
-          securityContext:
-            appArmorProfile:
-              type: Unconfined
+          securityContext: null
           serviceAccountName: node-agent
           tolerations: null
           volumes:
@@ -62846,24 +62664,6 @@ extra.backendStorageEnabled passthrough allows scanning capabilities:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -64336,28 +64136,35 @@ extra.backendStorageEnabled passthrough allows scanning capabilities:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -64365,10 +64172,6 @@ extra.backendStorageEnabled passthrough allows scanning capabilities:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -64383,21 +64186,18 @@ extra.backendStorageEnabled passthrough allows scanning capabilities:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -65174,24 +64974,6 @@ extra.backendStorageEnabled passthrough allows scanning capabilities:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -72829,24 +72611,6 @@ minimal capabilities:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -74319,28 +74083,35 @@ minimal capabilities:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -74348,10 +74119,6 @@ minimal capabilities:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -74366,21 +74133,18 @@ minimal capabilities:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -75157,24 +74921,6 @@ minimal capabilities:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -80786,6 +80532,7 @@ multiple node agents:
             checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e
             checksum/node-agent-config: 954ab94e961b24719193544a9c83b45fad332d1585b8744f4b3c7c24bc40a886
             checksum/proxy-config: 7dc403b86bd9a04e0b8c5ceafc8c3fd37e389443aa4426628d270b1b09e7a964
+            container.apparmor.security.beta.kubernetes.io/node-agent: unconfined
           labels:
             app: node-agent
             app.kubernetes.io/component: node-agent
@@ -80947,9 +80694,7 @@ multiple node agents:
             doks.digitalocean.com/node-pool: pool-1
             kubernetes.io/os: linux
           priorityClassName: kubescape-critical
-          securityContext:
-            appArmorProfile:
-              type: Unconfined
+          securityContext: null
           serviceAccountName: node-agent
           tolerations: null
           volumes:
@@ -81041,6 +80786,7 @@ multiple node agents:
             checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e
             checksum/node-agent-config: 954ab94e961b24719193544a9c83b45fad332d1585b8744f4b3c7c24bc40a886
             checksum/proxy-config: 7dc403b86bd9a04e0b8c5ceafc8c3fd37e389443aa4426628d270b1b09e7a964
+            container.apparmor.security.beta.kubernetes.io/node-agent: unconfined
           labels:
             app: node-agent
             app.kubernetes.io/component: node-agent
@@ -81202,9 +80948,7 @@ multiple node agents:
             doks.digitalocean.com/node-pool: pool-2
             kubernetes.io/os: linux
           priorityClassName: kubescape-critical
-          securityContext:
-            appArmorProfile:
-              type: Unconfined
+          securityContext: null
           serviceAccountName: node-agent
           tolerations: null
           volumes:
@@ -84627,24 +84371,6 @@ multiple node agents:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -86117,28 +85843,35 @@ multiple node agents:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -86146,10 +85879,6 @@ multiple node agents:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -86164,21 +85893,18 @@ multiple node agents:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -86955,24 +86681,6 @@ multiple node agents:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -92749,6 +92457,7 @@ priority class scheduling:
             checksum/cloud-config: cda6c40e2c1f601ba6aa0db366be6f06cd63901b58189e0b7a1ea0021ec6bd15
             checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e
             checksum/node-agent-config: b0030bb0af3d36e6ec5209016ac14b791922cca2bb18de747cde4e53e08701e8
+            container.apparmor.security.beta.kubernetes.io/node-agent: unconfined
           labels:
             app: node-agent
             app.kubernetes.io/component: node-agent
@@ -92891,9 +92600,7 @@ priority class scheduling:
           nodeSelector:
             kubernetes.io/os: linux
           priorityClassName: node-agent-priority
-          securityContext:
-            appArmorProfile:
-              type: Unconfined
+          securityContext: null
           serviceAccountName: node-agent
           tolerations: null
           volumes:
@@ -94815,24 +94522,6 @@ priority class scheduling:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -96305,28 +95994,35 @@ priority class scheduling:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -96334,10 +96030,6 @@ priority class scheduling:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -96352,21 +96044,18 @@ priority class scheduling:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -97143,24 +96832,6 @@ priority class scheduling:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -104665,24 +104336,6 @@ relevancy only:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -106155,28 +105808,35 @@ relevancy only:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -106184,10 +105844,6 @@ relevancy only:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -106202,21 +105858,18 @@ relevancy only:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -106993,24 +106646,6 @@ relevancy only:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -112625,6 +112260,7 @@ skipPersistence enabled:
             checksum/cloud-secret: b2432bca3b6e1ae1ad70f6cd2679620c2dc6a98b7f768637026ced4c65eb0c1e
             checksum/node-agent-config: 954ab94e961b24719193544a9c83b45fad332d1585b8744f4b3c7c24bc40a886
             checksum/proxy-config: 7dc403b86bd9a04e0b8c5ceafc8c3fd37e389443aa4426628d270b1b09e7a964
+            container.apparmor.security.beta.kubernetes.io/node-agent: unconfined
           labels:
             app: node-agent
             app.kubernetes.io/component: node-agent
@@ -112785,9 +112421,7 @@ skipPersistence enabled:
           nodeSelector:
             kubernetes.io/os: linux
           priorityClassName: kubescape-critical
-          securityContext:
-            appArmorProfile:
-              type: Unconfined
+          securityContext: null
           serviceAccountName: node-agent
           tolerations: null
           volumes:
@@ -116210,24 +115844,6 @@ skipPersistence enabled:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -117700,28 +117316,35 @@ skipPersistence enabled:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -117729,10 +117352,6 @@ skipPersistence enabled:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -117747,21 +117366,18 @@ skipPersistence enabled:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -118538,24 +118154,6 @@ skipPersistence enabled:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -124304,6 +123902,7 @@ storage profile size caps and GOMEMLIMIT headroom:
             checksum/cloud-config: 112f9105e97b001f4447c2c64581c78679d291974f082c571c93c01a276d5cd0
             checksum/cloud-secret: d0031322ea42e13d174923ffe8a8b9813595fc91bc774171636b6c578c38c745
             checksum/node-agent-config: c3d790355e3695a009d8ae086a6fe0e73f34a9bbf51db8fde28ee24253ef536f
+            container.apparmor.security.beta.kubernetes.io/node-agent: unconfined
           labels:
             app: node-agent
             app.kubernetes.io/component: node-agent
@@ -124444,9 +124043,7 @@ storage profile size caps and GOMEMLIMIT headroom:
           nodeSelector:
             kubernetes.io/os: linux
           priorityClassName: kubescape-critical
-          securityContext:
-            appArmorProfile:
-              type: Unconfined
+          securityContext: null
           serviceAccountName: node-agent
           tolerations: null
           volumes:
@@ -126363,24 +125960,6 @@ storage profile size caps and GOMEMLIMIT headroom:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
@@ -127853,28 +127432,35 @@ storage profile size caps and GOMEMLIMIT headroom:
                       required:
                         - up
                       type: object
-                    evictions:
+                    mintRateLimited:
                       format: int64
                       minimum: 0
                       type: integer
-                    hosts:
+                    names:
                       properties:
+                        cached:
+                          format: int64
+                          minimum: 0
+                          type: integer
                         cap:
                           format: int64
                           minimum: 0
                           type: integer
-                        exact:
-                          format: int64
-                          minimum: 0
-                          type: integer
-                        learned:
+                        minted:
                           format: int64
                           minimum: 0
                           type: integer
                       required:
-                        - exact
-                        - learned
+                        - cached
+                        - minted
                         - cap
+                      type: object
+                    nodeController:
+                      properties:
+                        up:
+                          type: boolean
+                      required:
+                        - up
                       type: object
                     observedAt:
                       format: date-time
@@ -127882,10 +127468,6 @@ storage profile size caps and GOMEMLIMIT headroom:
                       type: string
                     overloaded:
                       type: boolean
-                    passedThroughOverCap:
-                      format: int64
-                      minimum: 0
-                      type: integer
                     processor:
                       properties:
                         evaluator:
@@ -127900,21 +127482,18 @@ storage profile size caps and GOMEMLIMIT headroom:
                         - up
                         - evaluator
                       type: object
-                    rejectedPatterns:
-                      items:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      maxItems: 64
-                      type: array
-                      x-kubernetes-list-type: set
+                    refusedOverCap:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   required:
                     - envoy
                     - processor
+                    - nodeController
                     - overloaded
-                    - hosts
-                    - passedThroughOverCap
-                    - evictions
+                    - names
+                    - mintRateLimited
+                    - refusedOverCap
                     - degradedDecisions
                     - observedAt
                   type: object
@@ -128691,24 +128270,6 @@ storage profile size caps and GOMEMLIMIT headroom:
                           rule: has(self.defaultByAccess) || (!has(self.defaultModeByAccess) && !has(self.defaultOriginByAccess))
                     http:
                       properties:
-                        decrypt:
-                          properties:
-                            exactHosts:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            hostPatterns:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                            passthrough:
-                              items:
-                                minLength: 1
-                                type: string
-                              type: array
-                          type: object
                         default:
                           properties:
                             llm:
