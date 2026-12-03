@@ -185,6 +185,12 @@ The [exec restart fence runbook](../../docs/features/exec-restart-fence.md)
 puts install, checks, upgrade, uninstall, break-glass and bringing a node
 back in order.
 
+The fence protects Strict pods that node-agent has already bound to their
+policy. It does not cover a new pod before that binding. An exec in roughly
+the pod's first second is not checked, and every exec after that is denied,
+allowed ones included, until the policy is bound (`BindingPending`). See "What
+the fence does not cover" in section 3 of the runbook.
+
 This applies only with `nodeAgent.sandboxPolicy.fenceRetirement.enabled`, that
 is when the chart turns node-agent's exec restart fence on (every image from
 v0.3.395 carries it for amd64 and arm64, dormant otherwise). Each node's fence graph

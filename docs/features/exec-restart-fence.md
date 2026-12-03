@@ -154,6 +154,22 @@ fleet enrollment directory `/etc/kubescape/fence-retirement` on the host is
 refused (`fleet-managed`): remove or archive that directory, then reboot
 the node, or replace it.
 
+**What the fence does not cover: a new pod's first seconds.** The fence
+holds Strict pods that node-agent has already bound to their policy. A pod
+that has just started is not bound yet:
+
+- An exec in roughly its first second, before node-agent has seen the
+  container, is not checked and runs.
+- From then until the policy is bound (the node's status shows
+  `BindingPending`), every exec in the pod is denied, allowed commands
+  included. In test runs this lasted from about 10 seconds to about 40.
+- After that, the policy decides as usual.
+
+A Strict workload that execs during startup can therefore see one unchecked
+exec and then EPERM on commands its policy allows. Restarts, outages and
+reboots of node-agent do not reopen this window for pods that are already
+bound.
+
 **Check a node.** A node is protected only when both checks below pass.
 
 1. The provisioning outcome, in node-agent's log on that node (the success
