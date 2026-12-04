@@ -630,6 +630,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | nodeAgent.config.tracers.unshare | string | `enable` | Allow unshare tracing when required by enabled node-agent features. Set to disable to force-disable the unshare tracer |
 | nodeAgent.config.tracers.bpf | string | `enable` | Allow BPF tracing when required by enabled node-agent features. Set to disable to force-disable the BPF tracer |
 | nodeAgent.config.tracers.top | string | `enable` | Allow top tracing when required by enabled node-agent features. Set to disable to force-disable the top tracer |
+| prometheusExporter.networkPolicy.prometheusIngressFrom | list | `[]` | NetworkPolicyPeer list that narrows the Prometheus scrape ingress on the prometheus-exporter metrics port; empty keeps it unrestricted (from anywhere). See docs/features/network-policies.md |
 | prometheusExporter.serviceMonitor.enabled | bool | `false` | enable/disable service monitor for prometheus-exporter integration |
 | awsIamRoleArn | string | `nil` | AWS IAM arn role |
 | cloudProviderMetadata.secretRef.name | string | `nil` | secret name to define values for the provider's metadata |
