@@ -97,6 +97,19 @@ imagePullSecrets:
 {{- end }}
 
 {{/*
+Quote an env value so " and \ are escaped and 1000000 keeps its digits.
+*/}}
+{{- define "kubescape-operator.envValue" -}}
+{{- if kindIs "invalid" . -}}
+""
+{{- else if kindIs "float64" . -}}
+{{- . | toJson | quote -}}
+{{- else -}}
+{{- . | toString | quote -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Convert a Kubernetes memory string (e.g. "1Gi", "512Mi", "2147483648") to bytes
 as a float. Adapted from traefik.convertMemToBytes — supports SI (k/M/G/T/P/E)
 and IEC (Ki/Mi/Gi/Ti/Pi/Ei) prefixes plus the milli (m) suffix and bare numbers.
