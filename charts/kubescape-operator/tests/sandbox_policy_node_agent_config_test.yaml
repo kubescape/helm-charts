@@ -35,7 +35,7 @@ tests:
           pattern: '"sandboxPolicyContainerdSocket": "/run/containerd/containerd.sock",'
       - matchRegex:
           path: data["config.json"]
-          pattern: '"sandboxPolicyControlRoot": "/sys/fs/cgroup/kubescape-sandbox-policy",'
+          pattern: '"sandboxPolicyControlRoot": "",'
       - matchRegex:
           path: data["config.json"]
           pattern: '"sandboxPolicyPrivilegeImage": "ghcr.io/inspektor-gadget/gadget/enforce_privilege:latest",'
@@ -176,7 +176,8 @@ tests:
           path: data["config.json"]
           pattern: '"sandboxPolicyControlRoot": "/sys/fs/cgroup/ks-sp",'
 
-  - it: refuses to enable without an image
+  - it: enables without an image with node-agent v0.3.389 and later (the chart default)
+    template: node-agent/configmap.yaml
     capabilities:
       apiVersions:
         - batch/v1
@@ -185,8 +186,39 @@ tests:
       clusterName: kind-kind
       nodeAgent.sandboxPolicy.enabled: true
     asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyImage": "",'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyControlRoot": "",'
+
+  - it: refuses to enable without an image with a node-agent release before v0.3.389
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.image.tag: v0.3.310
+    asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.sandboxPolicy.image is required when nodeAgent.sandboxPolicy.enabled is true (node-agent refuses to start without sandboxPolicyImage)"
+          errorMessage: "nodeAgent.sandboxPolicy.image is required with node-agent v0.3.310 (releases before v0.3.389 refuse to start without sandboxPolicyImage)"
+
+  - it: refuses an empty control root with a node-agent release before v0.3.389
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.3.310
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.controlRoot must be an absolute path other than "/", got ""'
 
   - it: refuses sandboxPolicy keys in config.extra when enabled
     capabilities:
@@ -307,7 +339,7 @@ tests:
       nodeAgent.sandboxPolicy.image: "  "
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.sandboxPolicy.image is required when nodeAgent.sandboxPolicy.enabled is true (node-agent refuses to start without sandboxPolicyImage)"
+          errorMessage: "nodeAgent.sandboxPolicy.image must not have leading or trailing whitespace"
 
   - it: refuses a relative or root control root
     set:
