@@ -119,8 +119,8 @@ Parameters:
 - {{ toYaml . | nindent 2 | trim }}
 {{- else }}
 - name: {{ .name }}
-{{- if .value }}
-  value: "{{ .value }}"
+{{- if not (kindIs "invalid" .value) }}
+  value: {{ include "kubescape-operator.envValue" .value }}
 {{- end }}
 {{- if .valueFrom }}
   valueFrom:
