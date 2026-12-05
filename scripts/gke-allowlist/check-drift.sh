@@ -26,6 +26,7 @@ helm dependency build "$CHART" >/dev/null
 
 exec python3 "$HERE/allowlist-drift.py" \
   --chart "$CHART" --allowlist "$ALLOWLIST" ${WRAPPER:+$WRAPPER} \
+  --set "${prefix}nodeAgent.gke.allowlist.enabled=true" \
   --set "${prefix}server=api.example.com" \
   --set "${prefix}accessKey=00000000-0000-0000-0000-000000000000" \
   --set "${prefix}capabilities.malwareDetection=enable" \
