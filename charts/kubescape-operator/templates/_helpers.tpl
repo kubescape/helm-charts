@@ -171,3 +171,11 @@ ephemeral:
         requests:
           storage: {{ .size }}
 {{- end }}
+
+{{/* These Services share their target port with a numeric containerPort. */}}
+{{- define "kubescape-operator.numericTargetPort" -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" (toString .port))) (gt (int .port) 65535) -}}
+{{- fail (printf "%s.service.targetPort must be a numeric port from 1 to 65535 (the binary listens on 8080), got %v" .component .port) -}}
+{{- end -}}
+{{- .port -}}
+{{- end -}}

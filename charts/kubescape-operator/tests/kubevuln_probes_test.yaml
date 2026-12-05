@@ -145,3 +145,16 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet.port
           value: 8080
+
+  - it: rejects a named Service target port
+    template: kubevuln/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubevuln.service.targetPort: metrics
+    asserts:
+      - failedTemplate:
+          errorMessage: "kubevuln.service.targetPort must be a numeric port from 1 to 65535 (the binary listens on 8080), got metrics"
