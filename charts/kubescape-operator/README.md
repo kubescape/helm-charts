@@ -514,7 +514,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | global.networkPolicy.apiServerPort | int | `443` | kube-apiserver port for the egress rules; the `default/kubernetes` endpoint ports are added when they can be looked up |
 | global.kubescapePsp.enabled | bool | `false` | Enable all privileges in Pod Security Policies for Kubescape namespace |
 | global.httpsProxy | string | `""` | Set https egress proxy for all components. Must supply also port.  |
-| global.proxySecretFile | string | `""` | Set proxy certificate / RootCA file content (not the file path) for all components to be used for proxy configured in global.httpsProxy |
+| global.proxySecretFile | string | `""` | Set proxy certificate / RootCA PEM file content (not the file path), e.g. `--set-file global.proxySecretFile=/path/to/ca.crt`, for all components to be used for proxy configured in global.httpsProxy. A base64-encoded PEM is also accepted |
 | global.overrideDefaultCaCertificates.enabled | bool | `false` | Use to enable custom CA Certificates |
 | global.overrideDefaultCaCertificates.caCertificates | string | `""` | Set the custom CA Certificates file in all container |
 | global.extraCaCertificates.enabled | bool | `false` | Use to enable mapping extra CA Certificate files |
