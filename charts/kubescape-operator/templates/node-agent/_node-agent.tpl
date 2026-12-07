@@ -593,10 +593,10 @@ Parameters:
 {{- define "node-agent.daemonsetSpec" -}}
 {{- if or .autoscalerMode (not .Values.capabilities.testing.nodeAgentMultiplication.enabled) }}
 {{- $strategy := default dict .Values.nodeAgent.updateStrategy }}
-{{- if and (hasKey $strategy "maxSurge") (not (has (toString $strategy.maxSurge) (list "0" "0%"))) }}
+{{- if and (not (kindIs "invalid" $strategy.maxSurge)) (not (has (toString $strategy.maxSurge) (list "0" "0%"))) }}
 {{- fail (printf "nodeAgent.updateStrategy.maxSurge must be 0 (node-agent requires one node-agent per node at a time; see docs/features/sandbox-policy.md, \"do not set maxSurge above 0\"), got %v" $strategy.maxSurge) }}
 {{- end }}
-{{- if and (hasKey $strategy "type") (ne (toString $strategy.type) "RollingUpdate") }}
+{{- if and (not (kindIs "invalid" $strategy.type)) (ne (toString $strategy.type) "RollingUpdate") }}
 {{- fail (printf "nodeAgent.updateStrategy.type is always RollingUpdate (with maxSurge 0), got %v" $strategy.type) }}
 {{- end }}
 {{- $maxUnavailable := $strategy.maxUnavailable }}
