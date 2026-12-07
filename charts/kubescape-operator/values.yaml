@@ -1309,6 +1309,24 @@ nodeAgent:
     tag: v0.3.422
     pullPolicy: IfNotPresent
 
+  # Rolling update of the node-agent DaemonSets (the single DaemonSet, the
+  # multipleDaemonSets ones and the autoscaler template; not the
+  # capabilities.testing.nodeAgentMultiplication Deployment). The chart always
+  # renders type RollingUpdate with maxSurge 0: node-agent requires that the
+  # previous node-agent on a node has exited before the new one starts
+  # (node-agent docs/features/sandbox-policy.md, "One node-agent per node at a
+  # time": "do not set maxSurge above 0"). With overlapping node-agents, the
+  # old one could still mark newer pods, and sandbox policy restart survival
+  # and the NRI start gate rely on one agent per node. The chart therefore
+  # exposes no maxSurge, and the render fails if updateStrategy.maxSurge is
+  # set to anything but 0. While a node's agent is replaced, that node has no
+  # agent: with the start gate and the runtime's required_plugins, pod
+  # creates there are refused (fail-closed) until the new agent registers.
+  updateStrategy:
+    # Nodes updated at once: an integer from 1 to 2147483647 or a percentage
+    # from "1%" to "100%".
+    maxUnavailable: 1
+
   # -- Experimental SecCheck container/start observations on prepared self-managed Linux nodes.
   # Requires node-agent#1069 (v0.3.310 and later); health reports and stop observations
   # need v0.3.325 or later.
