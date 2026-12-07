@@ -1,0 +1,134 @@
+suite: Sandbox policy start gate self-exemption and containerd drop-in
+capabilities:
+  majorVersion: 1
+  minorVersion: 31
+  apiVersions:
+    - batch/v1
+tests:
+  - it: sets <key>/pod "true" on node-agent's pod template with an exemption key
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+      - notExists:
+          path: spec.template.metadata.annotations["tolerate.example.com"]
+
+  - it: sets no self-exemption without a key
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+
+  - it: sets the self-exemption on every multipleDaemonSets DaemonSet
+    template: node-agent/daemonsets.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.multipleDaemonSets.enabled: true
+      nodeAgent.multipleDaemonSets.configurations:
+        - nodeSelector:
+            kubescape.io/node-group: first
+        - nodeSelector:
+            kubescape.io/node-group: second
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+
+  - it: sets the self-exemption in the autoscaler DaemonSet template
+    template: node-agent/template-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.autoscaler.enabled: true
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - matchRegex:
+          path: data["daemonset-template.yaml"]
+          pattern: '\n        tolerate.example.com/pod: "true"\n'
+
+  - it: refuses the self-exemption key in nodeAgent.podAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.podAnnotations:
+        tolerate.example.com/pod: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.podAnnotations must not set tolerate.example.com/pod: the chart sets it on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set"
+
+  - it: renders the containerd drop-in from the exemption key
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata.name
+          value: node-agent-containerd-nri-validator
+      - equal:
+          path: metadata.namespace
+          value: kubescape
+      - matchRegex:
+          path: data["kubescape-start-gate.toml"]
+          pattern: "\\n\\[plugins.'io.containerd.nri.v1.nri'.default_validator\\]\\n  enable = true\\n  required_plugins = \\[\"10-kubescape-start-gate\"\\]\\n  tolerate_missing_plugins_annotation = \"tolerate.example.com\"\\n$"
+      - notMatchRegex:
+          path: data["kubescape-start-gate.toml"]
+          pattern: "(?m)^version"
+
+  - it: renders no containerd drop-in without an exemption key
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders no containerd drop-in by default
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+    asserts:
+      - hasDocuments:
+          count: 0

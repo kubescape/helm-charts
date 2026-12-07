@@ -461,6 +461,16 @@ prometheus.io/path: /metrics
 prometheus.io/port: "8080"
 prometheus.io/scrape: "true"
 {{- end }}
+{{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+{{- $startGate := default dict $sandboxPolicy.startGate }}
+{{- if and $sandboxPolicy.enabled $startGate.enabled $startGate.exemptionAnnotation }}
+{{- $selfExempt := printf "%s/pod" $startGate.exemptionAnnotation }}
+{{- if hasKey (default dict .Values.nodeAgent.podAnnotations) $selfExempt }}
+{{- fail (printf "nodeAgent.podAnnotations must not set %s: the chart sets it on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set" $selfExempt) }}
+{{- end }}
+{{- /* node-agent is the plugin the runtime's required_plugins names: its own pod must tolerate the plugin's absence, or it can never start. */}}
+{{ $selfExempt }}: "true"
+{{- end }}
 {{- end -}}
 
 {{/*

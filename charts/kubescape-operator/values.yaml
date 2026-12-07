@@ -1112,22 +1112,36 @@ nodeAgent:
       # most 63 characters (node-agent needs <key> and <key>/pod to be
       # qualified annotation names). It must equal the runtime's NRI default
       # validator setting tolerate_missing_plugins_annotation (containerd:
-      # [plugins.'io.containerd.nri.v1.nri'.default_validator] in the node's
-      # containerd config).
-      # Do not set it until both of node-agent's conditions ("Exempt pods" in
-      # node-agent's docs/features/sandbox-policy.md) hold:
-      # 1. an admission restriction on who may set the annotation, covering
-      #    workload templates as well as pods;
-      # 2. a chart that renders this key and the runtime's validator setting
-      #    from one value.
-      # Setting the key renders exemptionPolicy below, which provides condition
-      # 1. This chart does not meet condition 2: the containerd setting is node
-      # configuration, which this chart does not manage. So the warning stays:
-      # do not set the key until the runtime's setting is managed from the
-      # same value. Until both hold, a pod the policy admits with the
-      # annotation (or any pod, where the policy is not in force) is exempt.
+      # [plugins.'io.containerd.nri.v1.nri'.default_validator]).
+      # Setting the key also renders:
+      # - exemptionPolicy below: an admission restriction on who may set the
+      #   annotation (node-agent's "Exempt pods" condition 1);
+      # - the annotation <key>/pod: "true" on node-agent's own pod template.
+      #   node-agent is the plugin the runtime requires, so its own pod must
+      #   tolerate the plugin's absence; the runtime accepts any
+      #   strconv.ParseBool true value, and the chart writes "true";
+      # - ConfigMap <nodeAgent.name>-containerd-nri-validator, key
+      #   kubescape-start-gate.toml: the containerd (2.2 or later) drop-in
+      #   with enable = true, required_plugins = ["10-kubescape-start-gate"]
+      #   and tolerate_missing_plugins_annotation = <key>. This is the "one
+      #   value" of node-agent's condition 2, but the chart writes nothing to
+      #   the nodes: node provisioning must install the file on every node,
+      #   imported by containerd's main config, and restart containerd. It has
+      #   no version line on purpose (containerd migrates it to the root
+      #   config's version; a drop-in with a higher version than the root
+      #   fails to load on containerd 2.3). See the README, "NRI start gate:
+      #   containerd drop-in".
+      # With the drop-in installed, containerd refuses to create any
+      # container whose pod lacks the annotation while node-agent's plugin is
+      # not registered: on a fresh or rebooted node, and while node-agent is
+      # replaced. Annotate the other pods that must run before node-agent (the
+      # bootstrap inventory: CNI, kube-proxy, CoreDNS, CSI node plugins, and
+      # static pods in their manifests) with <key>/pod: "true".
+      # Do not set the key unless the drop-in is installed on every node from
+      # this same value: a node without it, or with another key, keeps the
+      # runtime and node-agent out of step.
       exemptionAnnotation: ""
-      # Admission restriction on the exemption annotation (condition 1 above),
+      # Admission restriction on the exemption annotation (condition 1),
       # rendered only when exemptionAnnotation is set: a
       # ValidatingAdmissionPolicy and its binding (admissionregistration.k8s.io/v1).
       # The render fails below Kubernetes 1.30, including a `helm template`
@@ -1166,7 +1180,7 @@ nodeAgent:
       # denied, which can block pod, binding and workload writes cluster-wide
       # until the policy is fixed or removed. Every kubelet pod status write is
       # evaluated too (a small in-process cost).
-      # Condition 2 above still does not hold, so the do-not-set warning stays.
+      # The drop-in above must still be installed on the nodes (condition 2).
       exemptionPolicy:
         # Every pod in these namespaces may carry the exemption. The default
         # covers the bootstrap inventory there (CNI, kube-proxy, CoreDNS, CSI

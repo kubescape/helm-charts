@@ -1,0 +1,43 @@
+{{- /*
+The containerd NRI default validator drop-in for the NRI start gate (owner
+decision D2): rendered from nodeAgent.sandboxPolicy.startGate.exemptionAnnotation
+so the runtime's tolerate_missing_plugins_annotation and node-agent's
+sandboxPolicyStartGateExemptionAnnotation come from one value. The chart writes
+nothing to the nodes: node provisioning applies this file.
+Table path and option names: containerd v2.2.10 docs/NRI.md ("Default
+Validator") and vendor/github.com/containerd/nri/plugins/default-validator
+(DefaultValidatorConfig); plugins/nri/plugin.go registers type
+io.containerd.nri.v1, ID nri. The validator runs only with enable = true.
+*/}}
+{{- $components := fromYaml (include "components" .) }}
+{{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+{{- $startGate := default dict $sandboxPolicy.startGate }}
+{{- $key := toString (default "" $startGate.exemptionAnnotation) }}
+{{- if and $components.nodeAgent.enabled $sandboxPolicy.enabled $startGate.enabled $key }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.nodeAgent.name }}-containerd-nri-validator
+  namespace: {{ .Values.ksNamespace }}
+  annotations:
+    {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 4 }}
+  labels:
+    {{- include "kubescape-operator.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "app" .Values.nodeAgent.name "tier" .Values.global.namespaceTier) | nindent 4 }}
+data:
+  kubescape-start-gate.toml: |
+    # containerd (2.2 or later) NRI default validator for the kubescape NRI
+    # start gate, rendered by the kubescape-operator chart from
+    # nodeAgent.sandboxPolicy.startGate.exemptionAnnotation. Install it on each
+    # node (for example as /etc/containerd/conf.d/kubescape-start-gate.toml,
+    # imported by the main config) and restart containerd. It replaces any
+    # other default_validator settings of the same names. No version line:
+    # containerd migrates a versionless drop-in to the root config's version
+    # (2 or 3; the table is the same in both), while a drop-in that declares
+    # a higher version than the root fails (containerd 2.3) or skips the
+    # root's migration (2.2).
+
+    [plugins.'io.containerd.nri.v1.nri'.default_validator]
+      enable = true
+      required_plugins = ["10-kubescape-start-gate"]
+      tolerate_missing_plugins_annotation = {{ $key | quote }}
+{{- end }}
