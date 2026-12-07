@@ -465,8 +465,11 @@ prometheus.io/scrape: "true"
 {{- $startGate := default dict $sandboxPolicy.startGate }}
 {{- if and $sandboxPolicy.enabled $startGate.enabled $startGate.exemptionAnnotation }}
 {{- $selfExempt := printf "%s/pod" $startGate.exemptionAnnotation }}
-{{- if hasKey (default dict .Values.nodeAgent.podAnnotations) $selfExempt }}
-{{- fail (printf "nodeAgent.podAnnotations must not set %s: the chart sets it on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set" $selfExempt) }}
+{{- /* containerd reads <key>/container.<name> before <key>/pod, then <key>: any of them in podAnnotations could override the self-exemption. */}}
+{{- range $k, $_ := (default dict .Values.nodeAgent.podAnnotations) }}
+{{- if or (eq $k $startGate.exemptionAnnotation) (eq $k $selfExempt) (hasPrefix (printf "%s/container." $startGate.exemptionAnnotation) $k) }}
+{{- fail (printf "nodeAgent.podAnnotations must not set %s: the chart sets %s on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration" $k $selfExempt) }}
+{{- end }}
 {{- end }}
 {{- /* node-agent is the plugin the runtime's required_plugins names: its own pod must tolerate the plugin's absence, or it can never start. */}}
 {{ $selfExempt }}: "true"
