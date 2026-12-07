@@ -128,8 +128,30 @@ tests:
       path: metadata.namespace
       value: kube-system
     documentIndex: 5
-- it: grants no ServiceCIDRs for the gateway
+- it: lists ServiceCIDRs with node-agent sandbox policy
   template: node-agent/clusterrole.yaml
+  asserts:
+  - contains:
+      path: rules
+      content:
+        apiGroups: ["networking.k8s.io"]
+        resources: ["servicecidrs"]
+        verbs: ["list"]
+- it: lists ServiceCIDRs with sandbox policy and no gateway
+  template: node-agent/clusterrole.yaml
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - contains:
+      path: rules
+      content:
+        apiGroups: ["networking.k8s.io"]
+        resources: ["servicecidrs"]
+        verbs: ["list"]
+- it: grants no ServiceCIDRs without node-agent sandbox policy
+  template: node-agent/clusterrole.yaml
+  set:
+    nodeAgent.sandboxPolicy.enabled: false
   asserts:
   - notExists:
       path: 'rules[*].resources[?(@ == "servicecidrs")]'

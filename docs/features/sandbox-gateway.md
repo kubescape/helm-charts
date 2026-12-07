@@ -172,6 +172,10 @@ node-agent gets:
 - a Role in `kube-system`: `list` on Services and EndpointSlices, for the cluster DNS service
   behind bypass names.
 
+With `nodeAgent.sandboxPolicy.enabled`, gateway or not, node-agent's cluster role also lists
+`networking.k8s.io` `servicecidrs`: the `network` section reads the service ranges for its
+`clusterInternal` class, and a refused list is not covered by the `kubeadm-config` fallback.
+
 node-agent's existing cluster role already reads every ConfigMap and Service in the cluster, so
 these Roles do not narrow what node-agent can read; they keep the gateway's needs working if
 that rule is narrowed.
