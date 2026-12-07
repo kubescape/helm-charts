@@ -11,9 +11,8 @@ set:
   nodeAgent.sandboxPolicy.enabled: true
   nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
   nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
-  nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true
-  nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: f3-test-enrollment
-  nodeAgent.image.tag: v0.3.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+  nodeAgent.image.tag: v0.3.395@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 tests:
   - it: limits the hook ClusterRole to the one request and its namespace
     template: node-agent/fence-retirement-hook.yaml
@@ -122,7 +121,6 @@ tests:
     template: node-agent/clusterrole.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
-      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: false
     asserts:
       - notContains:
           path: rules
@@ -144,17 +142,70 @@ tests:
           content:
             name: FENCE_RELEASE_NAME
             value: fence-fixture
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256")]
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_AMD64
+            value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_ARM64
+            value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: EXEC_RESTART_FENCE
+            value: enabled
+  - it: sets one FENCE_OBJECT_SHA256_<ARCH> per entry and no legacy scalar
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.arm64: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_ARM64
+            value: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_AMD64
+            value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256")]
+  - it: sets only FENCE_OBJECT_SHA256_ARM64 without an amd64 entry
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: null
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.arm64: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256_AMD64")]
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_ARM64
+            value: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   - it: sets no FENCE_* env on node-agent when disabled
     template: node-agent/daemonset.yaml
     set:
       nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
-      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: false
     asserts:
       - notContains:
           path: spec.template.spec.containers[?(@.name == "node-agent")].env
           content:
             name: FENCE_RETIREMENT_NAME
             value: kubescape.fence-fixture
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256_AMD64")]
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: EXEC_RESTART_FENCE
+            value: enabled
   - it: refuses fenceRetirement without sandboxPolicy
     template: node-agent/fence-retirement-hook.yaml
     set:
@@ -213,4 +264,4 @@ tests:
       nodeAgent.sandboxPolicy.fenceSelector.enrollmentConfigMap: sel-enrollment
     asserts:
       - failedTemplate:
-          errorMessage: "fenceRetirement cannot be used with fenceSelector: both mount the fence enrollment paths"
+          errorMessage: "fenceRetirement cannot be used with fenceSelector: fenceSelector mounts the fleet-wide fence enrollment, which makes node-agent refuse its node-local fence record"
