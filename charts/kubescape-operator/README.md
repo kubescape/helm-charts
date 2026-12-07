@@ -386,8 +386,8 @@ kubectl -n kubescape get configmap node-agent-containerd-nri-validator \
 
 **Order.** A node with the drop-in but no registered `10-kubescape-start-gate` plugin refuses every container that lacks the annotation. Install and remove it in this order, or pod creation is locked out on every node that has it:
 
-1. Install the drop-in only after the chart release that sets the key (with node-agent's self-exemption) is rolled out on every node.
-2. Before turning the gate off, unsetting the key, downgrading node-agent to a release without the start gate, or uninstalling the chart, first remove the drop-in from every node and restart containerd.
+1. Install the drop-in only after the chart release that sets the key (with node-agent's self-exemption) is rolled out on every node, and after the bootstrap pods (CNI, kube-proxy, CoreDNS, CSI node plugins, and static pod manifests) carry the annotation too (see **Other pods** below). Otherwise they are refused on the node's next reboot.
+2. Before turning the gate off, turning off `nodeAgent.sandboxPolicy.enabled`, disabling the node-agent component, unsetting the key, downgrading node-agent to a release without the start gate, or uninstalling the chart, first remove the drop-in from every node and restart containerd.
 3. Change the key in two steps: remove the drop-in and restart containerd, change the key and roll out, then install the new drop-in. In between, the old and the new keys do not match.
 
 - **containerd version and source.** The drop-in needs containerd 2.2.0 or later: the built-in default validator, with `enable`, `required_plugins` and `tolerate_missing_plugins_annotation`, is in v2.2.0 and v2.2.10. The table path and option names were verified against v2.2.10 (`docs/NRI.md`, "Default Validator", and the vendored `containerd/nri` default validator), and the behaviour was tested on 2.3.4. Behaviour on other 2.2.x releases was not tested. The validator does nothing without `enable = true`.

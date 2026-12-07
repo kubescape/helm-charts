@@ -1135,8 +1135,12 @@ nodeAgent:
       # containerd refuses every container whose pod lacks the annotation,
       # node-agent's own pod too if it runs without the self-exemption.
       # 1. Install the drop-in only after the chart release with this key
-      #    (and node-agent's self-exemption) is rolled out on every node.
-      # 2. Before turning the gate off, unsetting the key, downgrading
+      #    (and node-agent's self-exemption) is rolled out on every node, and
+      #    after the bootstrap pods (CNI, kube-proxy, CoreDNS, CSI node
+      #    plugins, static pod manifests) carry the annotation too (see
+      #    below); otherwise they are refused on the node's next reboot.
+      # 2. Before turning the gate off, turning off sandboxPolicy.enabled,
+      #    disabling the node-agent component, unsetting the key, downgrading
       #    node-agent or uninstalling the chart, first remove the drop-in
       #    from every node and restart containerd.
       # 3. Changing the key takes two steps: remove the drop-in and restart
