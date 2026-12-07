@@ -1120,10 +1120,45 @@ nodeAgent:
       #    workload templates as well as pods;
       # 2. a chart that renders this key and the runtime's validator setting
       #    from one value.
-      # This chart does not meet condition 2: the containerd setting is node
-      # configuration, which this chart does not manage. Until both hold, any
-      # pod carrying the annotation is exempt.
+      # Setting the key renders exemptionPolicy below, which provides condition
+      # 1. This chart does not meet condition 2: the containerd setting is node
+      # configuration, which this chart does not manage. So the warning stays:
+      # do not set the key until the runtime's setting is managed from the
+      # same value. Until both hold, a pod the policy admits with the
+      # annotation (or any pod, where the policy is not in force) is exempt.
       exemptionAnnotation: ""
+      # Admission restriction on the exemption annotation (condition 1 above),
+      # rendered only when exemptionAnnotation is set: a
+      # ValidatingAdmissionPolicy and its binding (admissionregistration.k8s.io/v1;
+      # the render fails below Kubernetes 1.30). It denies a CREATE or UPDATE
+      # of a Pod, or of a Deployment, DaemonSet, StatefulSet, ReplicaSet, Job
+      # or CronJob pod template, that adds or changes <key>, <key>/pod or
+      # <key>/container.<name> (any value), unless:
+      # - the object is in one of allowedNamespaces;
+      # - the pod (or template) runs as one of allowedServiceAccounts
+      #   (<namespace>/<name>; node-agent's own service account is always
+      #   allowed). This is the service account in the pod spec, not the
+      #   requester: controllers create pods on a workload's behalf;
+      # - it is a mirror pod (annotation kubernetes.io/config.mirror, created
+      #   by a node). The kubelet runs a static pod from the node's manifest,
+      #   not from the API object, so admission cannot restrict static pods;
+      #   who can write the node's manifest directory decides.
+      # Removing an exemption is allowed, and so is an update that leaves both
+      # the exemption forms and the pod's service account unchanged. failurePolicy is Fail: a matched request the policy cannot
+      # evaluate is denied, which can block pod and workload writes cluster-wide
+      # until the policy is fixed or removed.
+      # Condition 2 above still does not hold, so the do-not-set warning stays.
+      exemptionPolicy:
+        # Every pod in these namespaces may carry the exemption. The default
+        # covers the bootstrap inventory there (CNI, kube-proxy, CoreDNS, CSI
+        # node plugins), but it trusts every workload in kube-system, and
+        # anyone who can create pods there. To narrow it, remove kube-system
+        # and list those components' service accounts instead (their names
+        # depend on the distribution).
+        allowedNamespaces:
+          - kube-system
+        # <namespace>/<serviceaccount> entries.
+        allowedServiceAccounts: []
     # containerd socket and the cgroup control root node-agent uses for the
     # bindings (sandboxPolicyContainerdSocket, sandboxPolicyControlRoot). The
     # chart requires absolute paths other than "/"; node-agent also requires them

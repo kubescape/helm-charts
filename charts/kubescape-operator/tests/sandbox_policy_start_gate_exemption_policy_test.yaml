@@ -1,0 +1,195 @@
+suite: Sandbox policy start gate exemption admission policy
+templates:
+  - node-agent/start-gate-exemption-policy.yaml
+capabilities:
+  majorVersion: 1
+  minorVersion: 31
+  apiVersions:
+    - batch/v1
+tests:
+  - it: renders nothing by default
+    set:
+      unittest: true
+      clusterName: kind-kind
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders nothing with the gate on and no exemption key
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders the policy and its binding with an exemption key
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: ValidatingAdmissionPolicy
+        documentIndex: 0
+      - equal:
+          path: apiVersion
+          value: admissionregistration.k8s.io/v1
+        documentIndex: 0
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["CREATE", "UPDATE"]
+              resources: ["pods"]
+            - apiGroups: ["apps"]
+              apiVersions: ["v1"]
+              operations: ["CREATE", "UPDATE"]
+              resources: ["deployments", "daemonsets", "statefulsets", "replicasets"]
+            - apiGroups: ["batch"]
+              apiVersions: ["v1"]
+              operations: ["CREATE", "UPDATE"]
+              resources: ["jobs", "cronjobs"]
+        documentIndex: 0
+      - contains:
+          path: spec.variables
+          content:
+            name: key
+            expression: '"tolerate.example.com"'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "exemptions")].expression
+          pattern: "k == variables.key \\|\\| k == variables.key \\+ '/pod' \\|\\|\\s+k.startsWith\\(variables.key \\+ '/container.'\\)"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "allowed")].expression
+          pattern: 'request.namespace in \["kube-system"\]'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "allowed")].expression
+          pattern: 'in \["kubescape/node-agent"\]'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "mirrorPod")].expression
+          pattern: "'kubernetes.io/config.mirror' in variables.annotations &&\\s+request.userInfo.username.startsWith\\('system:node:'\\)"
+        documentIndex: 0
+      - equal:
+          path: spec.validations[0].expression
+          value: "!variables.setsExemption || variables.allowed"
+        documentIndex: 0
+      - isKind:
+          of: ValidatingAdmissionPolicyBinding
+        documentIndex: 1
+      - equal:
+          path: spec
+          value:
+            policyName: node-agent-start-gate-exemption
+            validationActions: ["Deny"]
+        documentIndex: 1
+
+  - it: applies the configured allow list
+    set:
+      unittest: true
+      clusterName: kind-kind
+      ksNamespace: ks
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedNamespaces: [cni-system]
+      nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedServiceAccounts: [kube-system/kube-proxy, kube-system/coredns]
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "allowed")].expression
+          pattern: 'request.namespace in \["cni-system"\]'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "allowed")].expression
+          pattern: 'in \["kube-system/kube-proxy","kube-system/coredns","ks/node-agent"\]'
+        documentIndex: 0
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "allowed")].expression
+          pattern: '"kube-system"\]'
+        documentIndex: 0
+
+  - it: renders an empty namespace allow list
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedNamespaces: []
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "allowed")].expression
+          pattern: 'request.namespace in \[\]'
+        documentIndex: 0
+
+  - it: refuses Kubernetes older than 1.30
+    capabilities:
+      majorVersion: 1
+      minorVersion: 29
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - failedTemplate:
+          errorMessage: nodeAgent.sandboxPolicy.startGate.exemptionAnnotation requires Kubernetes 1.30 or newer (admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy restricts who may set it); the target is v1.29.0
+
+  - it: refuses an allowed namespace that is not a namespace name
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedNamespaces: ['kube-system"] || true || ["x']
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedNamespaces: "kube-system\"] || true || [\"x" is not a namespace name'
+
+  - it: refuses an allowed service account without a namespace
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedServiceAccounts: [coredns]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedServiceAccounts: "coredns" is not <namespace>/<serviceaccount>'
+
+  - it: refuses a non-list allow list
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedNamespaces: kube-system
+    asserts:
+      - failedTemplate:
+          errorMessage: nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedNamespaces must be a list
