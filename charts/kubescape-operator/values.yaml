@@ -1084,6 +1084,101 @@ nodeAgent:
     # (sandboxPolicyRuntimeHelperExemption). This is the node operator's
     # consent; when false, a Strict privilege section judges the hooks too.
     runtimeHelperExemption: false
+    # NRI start gate (off by default): node-agent registers as an NRI plugin
+    # and binds exec enforcement before a Strict pod's container starts.
+    # startGate.* needs node-agent v0.3.422 or later (kubescape/node-agent#1239
+    # and #1240), the chart's default image; an older node-agent ignores these
+    # keys and reports no start gate status. On v0.3.422 or later the gate
+    # needs a runtime with NRI enabled; without it the gate is reported
+    # Unavailable. Once the gate ran on a node, a node
+    # record keeps its cleanup rules after it is turned off, until an
+    # authorized fence retirement or a reboot. See "NRI start gate" in
+    # node-agent's docs/features/sandbox-policy.md.
+    #
+    # With sandboxPolicy.enabled, node-agent is granted `patch` on `nodes`
+    # whether or not the gate is on: it sets the
+    # sandbox.kubescape.io/start-gate label on its own Node (a merge patch of
+    # that key only) and must still be able to remove that label after the
+    # gate is turned off. A ClusterRole cannot limit this to the agent's own
+    # Node.
+    startGate:
+      # sandboxPolicyStartGateEnabled. Requires sandboxPolicy.enabled. To turn
+      # the gate off, clear exemptionAnnotation as well (the render fails if
+      # it is set with the gate off).
+      enabled: false
+      # sandboxPolicyStartGateExemptionAnnotation: pods carrying this
+      # annotation key are not held by the gate. Empty (default): no pod is
+      # exempt. Requires startGate.enabled. A lowercase DNS subdomain of at
+      # most 63 characters (node-agent needs <key> and <key>/pod to be
+      # qualified annotation names). It must equal the runtime's NRI default
+      # validator setting tolerate_missing_plugins_annotation (containerd:
+      # [plugins.'io.containerd.nri.v1.nri'.default_validator] in the node's
+      # containerd config).
+      # Do not set it until both of node-agent's conditions ("Exempt pods" in
+      # node-agent's docs/features/sandbox-policy.md) hold:
+      # 1. an admission restriction on who may set the annotation, covering
+      #    workload templates as well as pods;
+      # 2. a chart that renders this key and the runtime's validator setting
+      #    from one value.
+      # Setting the key renders exemptionPolicy below, which provides condition
+      # 1. This chart does not meet condition 2: the containerd setting is node
+      # configuration, which this chart does not manage. So the warning stays:
+      # do not set the key until the runtime's setting is managed from the
+      # same value. Until both hold, a pod the policy admits with the
+      # annotation (or any pod, where the policy is not in force) is exempt.
+      exemptionAnnotation: ""
+      # Admission restriction on the exemption annotation (condition 1 above),
+      # rendered only when exemptionAnnotation is set: a
+      # ValidatingAdmissionPolicy and its binding (admissionregistration.k8s.io/v1).
+      # The render fails below Kubernetes 1.30, including a `helm template`
+      # without --kube-version when the Helm build's default Kubernetes
+      # version is below 1.30 (pass --kube-version). It denies a
+      # request that adds or changes <key>, <key>/pod or
+      # <key>/container.<name> (any value):
+      # - a Pod CREATE or UPDATE, a pods/status UPDATE, or a Binding
+      #   CREATE (pods/binding or the legacy bindings resource: the API server
+      #   copies a Binding's annotations onto the pod);
+      # - a Deployment, DaemonSet, StatefulSet, ReplicaSet, Job or CronJob
+      #   CREATE or UPDATE (its pod template);
+      # unless:
+      # - the object is in one of allowedNamespaces (the only way a Binding
+      #   is allowed: it has no pod spec);
+      # - the pod (or template) runs as one of allowedServiceAccounts
+      #   (<namespace>/<name>). node-agent's own service account is always
+      #   allowed: the gate's own pod must start where the runtime requires
+      #   the plugin. This is the service account in the pod spec, not the
+      #   requester, because controllers create pods on a workload's behalf.
+      #   An entry is only as strong as pod-create RBAC in its namespace:
+      #   anyone who can create pods there can set that serviceAccountName.
+      #   Run allowed components in dedicated namespaces;
+      # - it is a mirror pod (annotation kubernetes.io/config.mirror, created
+      #   by a node: system:node:<name> in group system:nodes). The kubelet
+      #   runs a static pod from the node's manifest, not from the API object,
+      #   so admission cannot restrict static pods; whoever can write the
+      #   node's manifest directory decides.
+      # Removing an exemption is allowed, and so is an update that leaves both
+      # the exemption forms and the pod's service account unchanged. Outside
+      # the allowed namespaces, an object that carries an exemption may not
+      # move to a service account that is not allowed (a mirror pod is
+      # admitted regardless; in an allowed namespace the namespace check
+      # admits the move).
+      # failurePolicy is Fail: a matched request the policy cannot evaluate is
+      # denied, which can block pod, binding and workload writes cluster-wide
+      # until the policy is fixed or removed. Every kubelet pod status write is
+      # evaluated too (a small in-process cost).
+      # Condition 2 above still does not hold, so the do-not-set warning stays.
+      exemptionPolicy:
+        # Every pod in these namespaces may carry the exemption. The default
+        # covers the bootstrap inventory there (CNI, kube-proxy, CoreDNS, CSI
+        # node plugins), but it trusts every workload in kube-system, and
+        # anyone who can create pods there. To narrow it, remove kube-system
+        # and list those components' service accounts instead (their names
+        # depend on the distribution).
+        allowedNamespaces:
+          - kube-system
+        # <namespace>/<serviceaccount> entries; see above for how strong
+        # each entry is.
+        allowedServiceAccounts: []
     # containerd socket node-agent uses for the bindings
     # (sandboxPolicyContainerdSocket), and the legacy cgroup control root
     # (sandboxPolicyControlRoot). node-agent v0.3.389 and later read no control
@@ -1211,7 +1306,7 @@ nodeAgent:
   image:
     # -- source code: https://github.com/kubescape/node-agent
     repository: quay.io/kubescape/node-agent
-    tag: v0.3.395
+    tag: v0.3.422
     pullPolicy: IfNotPresent
 
   # -- Experimental SecCheck container/start observations on prepared self-managed Linux nodes.

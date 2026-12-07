@@ -28,6 +28,29 @@
 {{- end }}
 {{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
 {{- $fileWrites := default dict $sandboxPolicy.fileWriteActivity }}
+{{- $startGate := default dict $sandboxPolicy.startGate }}
+{{- if not (or (kindIs "invalid" $startGate.enabled) (kindIs "bool" $startGate.enabled)) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.enabled must be true or false" }}
+{{- end }}
+{{- if and $startGate.enabled (not $sandboxPolicy.enabled) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.enabled requires nodeAgent.sandboxPolicy.enabled" }}
+{{- end }}
+{{- $exemption := $startGate.exemptionAnnotation }}
+{{- if not (or (kindIs "invalid" $exemption) (kindIs "string" $exemption)) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a string (empty: no pod is exempt)" }}
+{{- else if ne (trim (toString (default "" $exemption))) (toString (default "" $exemption)) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must not have surrounding whitespace, got %q" $exemption) }}
+{{- else if and $exemption (or (gt (len $exemption) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $exemption))) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got %q" $exemption) }}
+{{- else if and $exemption (not $startGate.enabled) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation requires nodeAgent.sandboxPolicy.startGate.enabled (node-agent reads it only with the gate on)" }}
+{{- end }}
+{{- /* Refused whether or not sandboxPolicy is enabled: the chart validates these keys and renders them only through startGate. */}}
+{{- range $key := list "sandboxPolicyStartGateEnabled" "sandboxPolicyStartGateExemptionAnnotation" }}
+{{- if hasKey (default dict $.Values.nodeAgent.config.extra) $key }}
+{{- fail (printf "configure %s through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.%s" $key $key) }}
+{{- end }}
+{{- end }}
 {{- if $sandboxPolicy.enabled }}
 {{- /* node-agent v0.3.389 and later run the compiled-in exec product image and read neither sandboxPolicyImage
      nor sandboxPolicyControlRoot; earlier releases refuse to start without them. A non-version tag counts as
@@ -123,6 +146,10 @@ data:
         "sandboxPolicyNetworkImage": {{ default "" $sandboxPolicy.networkImage | toJson }},
         "sandboxPolicyFileImage": {{ default "" $sandboxPolicy.fileImage | toJson }},
         "sandboxPolicyRuntimeHelperExemption": {{ default false $sandboxPolicy.runtimeHelperExemption }},
+        {{- if $startGate.enabled }}
+        "sandboxPolicyStartGateEnabled": true,
+        "sandboxPolicyStartGateExemptionAnnotation": {{ default "" $startGate.exemptionAnnotation | toJson }},
+        {{- end }}
         "sandboxPolicyContainerdSocket": {{ $sandboxPolicy.containerdSocket | toJson }},
         "sandboxPolicyControlRoot": {{ $sandboxPolicy.controlRoot | toJson }},
         {{- if $fileWrites }}

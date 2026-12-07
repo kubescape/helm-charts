@@ -431,3 +431,292 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: configure sandboxPolicyFileWriteActivity through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.sandboxPolicyFileWriteActivity
+
+  - it: writes no start gate keys but grants node patch with sandboxPolicy enabled and the gate off
+    templates:
+      - node-agent/configmap.yaml
+      - node-agent/clusterrole.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+    asserts:
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: sandboxPolicyStartGate
+        template: node-agent/configmap.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["nodes"]
+            verbs: ["patch"]
+        template: node-agent/clusterrole.yaml
+
+  - it: writes the start gate keys and grants node patch when the gate is enabled
+    templates:
+      - node-agent/configmap.yaml
+      - node-agent/clusterrole.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyStartGateEnabled": true,'
+        template: node-agent/configmap.yaml
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyStartGateExemptionAnnotation": "",'
+        template: node-agent/configmap.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["nodes"]
+            verbs: ["patch"]
+        template: node-agent/clusterrole.yaml
+
+  - it: writes the start gate exemption key when set
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate-missing-plugins.example.com
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyStartGateExemptionAnnotation": "tolerate-missing-plugins.example.com",'
+
+  - it: refuses the start gate without sandboxPolicy
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: nodeAgent.sandboxPolicy.startGate.enabled requires nodeAgent.sandboxPolicy.enabled
+
+  - it: refuses a non-boolean start gate switch
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: "true"
+    asserts:
+      - failedTemplate:
+          errorMessage: nodeAgent.sandboxPolicy.startGate.enabled must be true or false
+
+  - it: refuses an exemption key with the gate off
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate-missing-plugins.example.com
+    asserts:
+      - failedTemplate:
+          errorMessage: nodeAgent.sandboxPolicy.startGate.exemptionAnnotation requires nodeAgent.sandboxPolicy.startGate.enabled (node-agent reads it only with the gate on)
+
+  - it: refuses an exemption key with surrounding whitespace
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: " example.com"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must not have surrounding whitespace, got " example.com"'
+
+  - it: refuses the start gate keys in config.extra when enabled
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.config.extra.sandboxPolicyStartGateEnabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: configure sandboxPolicyStartGateEnabled through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateEnabled
+
+  - it: grants no node patch with sandboxPolicy off
+    template: node-agent/clusterrole.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["nodes"]
+            verbs: ["patch"]
+
+  - it: grants no node patch under sandboxSeccomp alone
+    template: node-agent/clusterrole.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.sandboxSeccomp: enable
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["nodes"]
+            verbs: ["patch"]
+
+  - it: refuses an exemption key that is not a short DNS subdomain (uppercase)
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "Tolerate.example.com"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got "Tolerate.example.com"'
+
+  - it: refuses an exemption key that is not a short DNS subdomain (slash)
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "example.com/tolerate"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got "example.com/tolerate"'
+
+  - it: refuses an exemption key that is not a short DNS subdomain (too long)
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'
+
+  - it: refuses an exemption key that is not a short DNS subdomain (trailing dot)
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "example.com."
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got "example.com."'
+
+  - it: accepts a 63-character exemption key
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyStartGateExemptionAnnotation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",'
+
+  - it: refuses sandboxPolicyStartGateEnabled in config.extra with sandboxPolicy off
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.config.extra.sandboxPolicyStartGateEnabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: configure sandboxPolicyStartGateEnabled through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateEnabled
+
+  - it: refuses sandboxPolicyStartGateExemptionAnnotation in config.extra with sandboxPolicy off
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation: "bad/key"
+    asserts:
+      - failedTemplate:
+          errorMessage: configure sandboxPolicyStartGateExemptionAnnotation through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation
+
+  - it: refuses sandboxPolicyStartGateExemptionAnnotation in config.extra with sandboxPolicy on
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation: tol.example.com
+    asserts:
+      - failedTemplate:
+          errorMessage: configure sandboxPolicyStartGateExemptionAnnotation through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation
