@@ -1,0 +1,79 @@
+suite: Node-agent Rules CRD RBAC
+templates:
+  - node-agent/clusterrole.yaml
+  - node-agent/rules-role.yaml
+  - node-agent/rules-rolebinding.yaml
+tests:
+  - it: does not grant cluster-wide access to rules
+    template: node-agent/clusterrole.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+    asserts:
+      - notExists:
+          path: rules[?(@.resources[0] == "rules")]
+      - exists:
+          path: rules[?(@.resources[0] == "runtimerulealertbindings")]
+  - it: grants list and watch on rules only in the install namespace
+    template: node-agent/rules-role.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      ksNamespace: ks-install
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: ks-install
+      - equal:
+          path: rules
+          value:
+            - apiGroups:
+                - kubescape.io
+              resources:
+                - rules
+              verbs:
+                - list
+                - watch
+  - it: binds the Role to the node-agent service account
+    template: node-agent/rules-rolebinding.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      ksNamespace: ks-install
+    asserts:
+      - isKind:
+          of: RoleBinding
+      - equal:
+          path: metadata.namespace
+          value: ks-install
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: node-agent-rules
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: node-agent
+              namespace: ks-install
+  - it: is not rendered when the node-agent is disabled
+    templates:
+      - node-agent/rules-role.yaml
+      - node-agent/rules-rolebinding.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.relevancy: disable
+      capabilities.runtimeObservability: disable
+      capabilities.networkPolicyService: disable
+      capabilities.runtimeDetection: disable
+      capabilities.malwareDetection: disable
+      capabilities.nodeProfileService: disable
+      capabilities.seccompProfileService: disable
+    asserts:
+      - hasDocuments:
+          count: 0

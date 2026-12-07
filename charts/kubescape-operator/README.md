@@ -176,6 +176,11 @@ grew per-vulnerability `expiresAt`, `actionStatement`, `response`, `subcomponent
 status. Clusters that installed the chart before that change need the apply above, otherwise those
 fields are pruned or rejected.
 
+> **Node-agent `Rules` objects:** the node-agent reads `rules.kubescape.io` objects only from the
+release namespace (`ksNamespace`), and its RBAC for `rules` is now a `Role` in that namespace instead
+of a `ClusterRole` grant. `Rules` objects in other namespaces are ignored; move any custom ones into
+the release namespace.
+
 The CRDs under `templates/` (the node-agent sensing CRDs, `seccompprofiles`, and
 SandboxPolicy CRDs) are managed by Helm and do upgrade with the release.
 
