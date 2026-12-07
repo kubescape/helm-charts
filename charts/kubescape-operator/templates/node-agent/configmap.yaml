@@ -45,6 +45,12 @@
 {{- else if and $exemption (not $startGate.enabled) }}
 {{- fail "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation requires nodeAgent.sandboxPolicy.startGate.enabled (node-agent reads it only with the gate on)" }}
 {{- end }}
+{{- /* Refused whether or not sandboxPolicy is enabled: the chart validates these keys and renders them only through startGate. */}}
+{{- range $key := list "sandboxPolicyStartGateEnabled" "sandboxPolicyStartGateExemptionAnnotation" }}
+{{- if hasKey (default dict $.Values.nodeAgent.config.extra) $key }}
+{{- fail (printf "configure %s through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.%s" $key $key) }}
+{{- end }}
+{{- end }}
 {{- if $sandboxPolicy.enabled }}
 {{- $image := toString (default "" $sandboxPolicy.image) }}
 {{- if or (not (trim $image)) (ne (trim $image) $image) }}
@@ -81,7 +87,7 @@
 {{- fail (printf "nodeAgent.sandboxPolicy.fileWriteActivity.%s must be a positive integer" $name) }}
 {{- end }}
 {{- end }}
-{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" "sandboxPolicyFileWriteActivity" "sandboxPolicyStartGateEnabled" "sandboxPolicyStartGateExemptionAnnotation" }}
+{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" "sandboxPolicyFileWriteActivity" }}
 {{- if hasKey (default dict $.Values.nodeAgent.config.extra) $key }}
 {{- fail (printf "configure %s through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.%s" $key $key) }}
 {{- end }}

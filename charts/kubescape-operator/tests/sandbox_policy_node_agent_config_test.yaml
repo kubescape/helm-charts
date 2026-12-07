@@ -539,7 +539,7 @@ tests:
       nodeAgent.config.extra.sandboxPolicyStartGateEnabled: true
     asserts:
       - failedTemplate:
-          errorMessage: configure sandboxPolicyStartGateEnabled through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.sandboxPolicyStartGateEnabled
+          errorMessage: configure sandboxPolicyStartGateEnabled through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateEnabled
 
   - it: grants no node patch with sandboxPolicy off
     template: node-agent/clusterrole.yaml
@@ -650,3 +650,41 @@ tests:
       - matchRegex:
           path: data["config.json"]
           pattern: '"sandboxPolicyStartGateExemptionAnnotation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",'
+
+  - it: refuses sandboxPolicyStartGateEnabled in config.extra with sandboxPolicy off
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.config.extra.sandboxPolicyStartGateEnabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: configure sandboxPolicyStartGateEnabled through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateEnabled
+
+  - it: refuses sandboxPolicyStartGateExemptionAnnotation in config.extra with sandboxPolicy off
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation: "bad/key"
+    asserts:
+      - failedTemplate:
+          errorMessage: configure sandboxPolicyStartGateExemptionAnnotation through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation
+
+  - it: refuses sandboxPolicyStartGateExemptionAnnotation in config.extra with sandboxPolicy on
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation: tol.example.com
+    asserts:
+      - failedTemplate:
+          errorMessage: configure sandboxPolicyStartGateExemptionAnnotation through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation
