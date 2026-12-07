@@ -55,6 +55,14 @@ tests:
               apiVersions: ["v1"]
               operations: ["CREATE", "UPDATE"]
               resources: ["pods"]
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["CREATE"]
+              resources: ["pods/binding"]
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["UPDATE"]
+              resources: ["pods/status"]
             - apiGroups: ["apps"]
               apiVersions: ["v1"]
               operations: ["CREATE", "UPDATE"]
@@ -84,7 +92,27 @@ tests:
         documentIndex: 0
       - matchRegex:
           path: spec.variables[?(@.name == "mirrorPod")].expression
-          pattern: "'kubernetes.io/config.mirror' in variables.annotations &&\\s+request.userInfo.username.startsWith\\('system:node:'\\)"
+          pattern: "'kubernetes.io/config.mirror' in variables.annotations &&\\s+request.userInfo.username.startsWith\\('system:node:'\\) &&\\s+'system:nodes' in request.userInfo.\\?groups.orValue\\(\\[\\]\\)"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "annotations")].expression
+          pattern: "^object.kind in \\['Pod', 'Binding'\\] \\? object.metadata.\\?annotations.orValue\\(\\{\\}\\)"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "serviceAccount")].expression
+          pattern: "^object.kind == 'Binding' \\? '' :"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "allowed")].expression
+          pattern: "\\(object.kind != 'Binding' && \\(request.namespace \\+ '/' \\+ variables.serviceAccount\\) in"
+        documentIndex: 0
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "annotations")].expression
+          pattern: "object.spec\\."
+        documentIndex: 0
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "serviceAccount")].expression
+          pattern: "object.spec\\."
         documentIndex: 0
       - equal:
           path: spec.validations[0].expression

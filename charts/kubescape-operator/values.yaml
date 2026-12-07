@@ -1129,24 +1129,38 @@ nodeAgent:
       exemptionAnnotation: ""
       # Admission restriction on the exemption annotation (condition 1 above),
       # rendered only when exemptionAnnotation is set: a
-      # ValidatingAdmissionPolicy and its binding (admissionregistration.k8s.io/v1;
-      # the render fails below Kubernetes 1.30). It denies a CREATE or UPDATE
-      # of a Pod, or of a Deployment, DaemonSet, StatefulSet, ReplicaSet, Job
-      # or CronJob pod template, that adds or changes <key>, <key>/pod or
-      # <key>/container.<name> (any value), unless:
-      # - the object is in one of allowedNamespaces;
+      # ValidatingAdmissionPolicy and its binding (admissionregistration.k8s.io/v1).
+      # The render fails below Kubernetes 1.30, including a `helm template`
+      # without --kube-version when the Helm build's default Kubernetes
+      # version is below 1.30 (pass --kube-version). It denies a
+      # request that adds or changes <key>, <key>/pod or
+      # <key>/container.<name> (any value):
+      # - a Pod CREATE or UPDATE, a pods/status UPDATE, or a pods/binding
+      #   CREATE (the API server copies a Binding's annotations onto the pod);
+      # - a Deployment, DaemonSet, StatefulSet, ReplicaSet, Job or CronJob
+      #   CREATE or UPDATE (its pod template);
+      # unless:
+      # - the object is in one of allowedNamespaces (the only way a Binding
+      #   is allowed: it has no pod spec);
       # - the pod (or template) runs as one of allowedServiceAccounts
-      #   (<namespace>/<name>; node-agent's own service account is always
-      #   allowed). This is the service account in the pod spec, not the
-      #   requester: controllers create pods on a workload's behalf;
+      #   (<namespace>/<name>). node-agent's own service account is always
+      #   allowed: the gate's own pod must start where the runtime requires
+      #   the plugin. This is the service account in the pod spec, not the
+      #   requester, because controllers create pods on a workload's behalf.
+      #   An entry is only as strong as pod-create RBAC in its namespace:
+      #   anyone who can create pods there can set that serviceAccountName.
+      #   Run allowed components in dedicated namespaces;
       # - it is a mirror pod (annotation kubernetes.io/config.mirror, created
-      #   by a node). The kubelet runs a static pod from the node's manifest,
-      #   not from the API object, so admission cannot restrict static pods;
-      #   who can write the node's manifest directory decides.
+      #   by a node: system:node:<name> in group system:nodes). The kubelet
+      #   runs a static pod from the node's manifest, not from the API object,
+      #   so admission cannot restrict static pods; whoever can write the
+      #   node's manifest directory decides.
       # Removing an exemption is allowed, and so is an update that leaves both
-      # the exemption forms and the pod's service account unchanged. failurePolicy is Fail: a matched request the policy cannot
-      # evaluate is denied, which can block pod and workload writes cluster-wide
-      # until the policy is fixed or removed.
+      # the exemption forms and the pod's service account unchanged.
+      # failurePolicy is Fail: a matched request the policy cannot evaluate is
+      # denied, which can block pod, binding and workload writes cluster-wide
+      # until the policy is fixed or removed. Every kubelet pod status write is
+      # evaluated too (a small in-process cost).
       # Condition 2 above still does not hold, so the do-not-set warning stays.
       exemptionPolicy:
         # Every pod in these namespaces may carry the exemption. The default
@@ -1157,7 +1171,8 @@ nodeAgent:
         # depend on the distribution).
         allowedNamespaces:
           - kube-system
-        # <namespace>/<serviceaccount> entries.
+        # <namespace>/<serviceaccount> entries; see above for how strong
+        # each entry is.
         allowedServiceAccounts: []
     # containerd socket and the cgroup control root node-agent uses for the
     # bindings (sandboxPolicyContainerdSocket, sandboxPolicyControlRoot). The

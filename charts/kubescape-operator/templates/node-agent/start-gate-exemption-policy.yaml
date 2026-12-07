@@ -44,7 +44,9 @@ metadata:
   labels:
     {{- include "kubescape-operator.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "app" .Values.nodeAgent.name "tier" .Values.global.namespaceTier) | nindent 4 }}
 spec:
-  # Fail: a request this policy cannot evaluate is denied.
+  # Fail: a request this policy cannot evaluate is denied. Every access to a
+  # field that a matched kind may lack is optional, so that a Binding (no
+  # spec) or a pod status write never errors.
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
@@ -52,6 +54,16 @@ spec:
       apiVersions: ["v1"]
       operations: ["CREATE", "UPDATE"]
       resources: ["pods"]
+    # The API server copies a Binding's annotations onto the pod at bind time,
+    # and the status strategy keeps metadata changes.
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE"]
+      resources: ["pods/binding"]
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["pods/status"]
     - apiGroups: ["apps"]
       apiVersions: ["v1"]
       operations: ["CREATE", "UPDATE"]
@@ -65,34 +77,37 @@ spec:
   # <key>/container.<name>.
   - name: key
     expression: {{ $key | toJson | quote }}
-  # The pod's annotations, or the pod template's.
+  # The annotations of the pod (also for pods/status) or Binding, or of the
+  # pod template.
   - name: annotations
     expression: >-
-      object.kind == 'Pod' ? object.metadata.?annotations.orValue({}) :
-      object.kind == 'CronJob' ? object.spec.?jobTemplate.?spec.?template.?metadata.?annotations.orValue({}) :
-      object.spec.?template.?metadata.?annotations.orValue({})
+      object.kind in ['Pod', 'Binding'] ? object.metadata.?annotations.orValue({}) :
+      object.kind == 'CronJob' ? object.?spec.?jobTemplate.?spec.?template.?metadata.?annotations.orValue({}) :
+      object.?spec.?template.?metadata.?annotations.orValue({})
   - name: oldAnnotations
     expression: >-
       oldObject == null ? {} :
       oldObject.kind == 'Pod' ? oldObject.metadata.?annotations.orValue({}) :
-      oldObject.kind == 'CronJob' ? oldObject.spec.?jobTemplate.?spec.?template.?metadata.?annotations.orValue({}) :
-      oldObject.spec.?template.?metadata.?annotations.orValue({})
+      oldObject.kind == 'CronJob' ? oldObject.?spec.?jobTemplate.?spec.?template.?metadata.?annotations.orValue({}) :
+      oldObject.?spec.?template.?metadata.?annotations.orValue({})
   - name: exemptions
     expression: >-
       variables.annotations.filter(k, k == variables.key || k == variables.key + '/pod' ||
       k.startsWith(variables.key + '/container.'))
-  # The service account the pod runs as, or the template's.
+  # The service account the pod runs as, or the template's. A Binding has
+  # none: it is allowed only by namespace.
   - name: serviceAccount
     expression: >-
-      object.kind == 'Pod' ? object.spec.?serviceAccountName.orValue('default') :
-      object.kind == 'CronJob' ? object.spec.?jobTemplate.?spec.?template.?spec.?serviceAccountName.orValue('default') :
-      object.spec.?template.?spec.?serviceAccountName.orValue('default')
+      object.kind == 'Binding' ? '' :
+      object.kind == 'Pod' ? object.?spec.?serviceAccountName.orValue('default') :
+      object.kind == 'CronJob' ? object.?spec.?jobTemplate.?spec.?template.?spec.?serviceAccountName.orValue('default') :
+      object.?spec.?template.?spec.?serviceAccountName.orValue('default')
   - name: oldServiceAccount
     expression: >-
       oldObject == null ? '' :
-      oldObject.kind == 'Pod' ? oldObject.spec.?serviceAccountName.orValue('default') :
-      oldObject.kind == 'CronJob' ? oldObject.spec.?jobTemplate.?spec.?template.?spec.?serviceAccountName.orValue('default') :
-      oldObject.spec.?template.?spec.?serviceAccountName.orValue('default')
+      oldObject.kind == 'Pod' ? oldObject.?spec.?serviceAccountName.orValue('default') :
+      oldObject.kind == 'CronJob' ? oldObject.?spec.?jobTemplate.?spec.?template.?spec.?serviceAccountName.orValue('default') :
+      oldObject.?spec.?template.?spec.?serviceAccountName.orValue('default')
   # The request sets an exemption: it adds or changes an exemption form, or
   # moves an object that carries one to another service account. Removing an
   # exemption, and updates that leave both unchanged, are not checked.
@@ -108,17 +123,18 @@ spec:
   - name: mirrorPod
     expression: >-
       object.kind == 'Pod' && 'kubernetes.io/config.mirror' in variables.annotations &&
-      request.userInfo.username.startsWith('system:node:')
+      request.userInfo.username.startsWith('system:node:') &&
+      'system:nodes' in request.userInfo.?groups.orValue([])
   - name: allowed
     expression: >-
       request.namespace in {{ $namespaces | toJson }} ||
-      (request.namespace + '/' + variables.serviceAccount) in {{ $accounts | toJson }} ||
+      (object.kind != 'Binding' && (request.namespace + '/' + variables.serviceAccount) in {{ $accounts | toJson }}) ||
       variables.mirrorPod
   validations:
   - expression: "!variables.setsExemption || variables.allowed"
     messageExpression: >-
       'the NRI start gate exemption annotation ' + variables.key + ' (and its /pod and /container. forms) may be set only in the allowed namespaces or by the allowed service accounts; ' +
-      request.namespace + '/' + variables.serviceAccount + ' is not allowed'
+      (object.kind == 'Binding' ? 'a pod binding in ' + request.namespace : request.namespace + '/' + variables.serviceAccount) + ' is not allowed'
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
