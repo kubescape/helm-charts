@@ -581,7 +581,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | namespaceFilters.existingConfigMap | string | `""` | External ConfigMap in ksNamespace with namespaceFilters.json; empty creates the chart-managed kubescape-namespace-filters. See the live-filter ownership migration guide above. |
 | excludeControls | list | `[]` | Control IDs or legacy CIS section numbers omitted from every operator-triggered posture scan. Request exclusions are added to this list. |
 | defaultFrameworks | list | `[]` | Install-time posture frameworks when a scan omits `targetNames`. Empty = operator legacy fallbacks. Clear with `--set defaultFrameworks=null`. |
-| capabilities.agentRuntimePosture | string | `"disable"` | Grant the Kubescape scanner read-only access to the supported Agent Runtime resources: Sandbox, SandboxTemplate, WorkerPool, and Kagent RemoteMCPServer. |
+| capabilities.agentRuntimePosture | string | `"disable"` | Grant the Kubescape scanner read-only access to the supported Agent Runtime resources: Sandbox, SandboxTemplate, WorkerPool, and the Kagent RemoteMCPServer, Harness, and SandboxTemplate kinds. |
 | capabilities.sbomExport | string | `"disable"` | Send the SBOMs of running images to Dependency-Track from the Operator. Needs `capabilities.nodeSbomGeneration`; see [SBOM export to Dependency-Track](#sbom-export-to-dependency-track) |
 | sbomExport.resyncInterval | string | `"1h"` | How often every running image is compared with Dependency-Track |
 | sbomExport.dependencyTrack.url | string | `""` | Base URL of the Dependency-Track API server; required with `capabilities.sbomExport` |
