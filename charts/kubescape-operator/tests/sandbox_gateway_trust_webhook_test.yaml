@@ -84,7 +84,14 @@ tests:
   asserts:
   - failedTemplate:
       errorPattern: requires capabilities.admissionController
-- it: grants the operator the policy objects and the bundle ConfigMap by name
+- it: fails without the operator
+  template: operator/admission-webhook/sandbox-gateway-trust-webhook.yaml
+  set:
+    capabilities.operator: disable
+  asserts:
+  - failedTemplate:
+      errorPattern: requires capabilities.operator
+- it: grants the operator the policy objects, the bundle sync and TokenReviews
   template: operator/clusterrole.yaml
   set:
     capabilities.sandboxGateway: enable
@@ -101,7 +108,19 @@ tests:
         apiGroups: [""]
         resources: ["configmaps"]
         resourceNames: ["sandbox-gateway-trust"]
-        verbs: ["get", "list", "watch"]
+        verbs: ["get", "list", "watch", "update"]
+  - contains:
+      path: rules
+      content:
+        apiGroups: [""]
+        resources: ["configmaps"]
+        verbs: ["create"]
+  - contains:
+      path: rules
+      content:
+        apiGroups: ["authentication.k8s.io"]
+        resources: ["tokenreviews"]
+        verbs: ["create"]
   # namespaces are already in the operator's read rule.
   - contains:
       path: rules
@@ -120,6 +139,110 @@ tests:
         apiGroups: ["kubescape.io"]
         resources: ["sandboxpolicies", "clustersandboxpolicies"]
         verbs: ["get", "list", "watch"]
+  - notContains:
+      path: rules
+      content:
+        apiGroups: ["authentication.k8s.io"]
+        resources: ["tokenreviews"]
+        verbs: ["create"]
+  - notContains:
+      path: rules
+      content:
+        apiGroups: [""]
+        resources: ["configmaps"]
+        verbs: ["create"]
+- it: lets the operator keep the gateway root Secret by name
+  template: operator/role.yaml
+  set:
+    capabilities.vulnerabilityScan: disable
+  asserts:
+  - contains:
+      path: rules
+      content:
+        apiGroups: [""]
+        resources: ["secrets"]
+        resourceNames: ["sandbox-gateway-root-ca"]
+        verbs: ["get", "update"]
+  - contains:
+      path: rules
+      content:
+        apiGroups: [""]
+        resources: ["secrets"]
+        verbs: ["create"]
+- it: adds no root Secret rule when disabled
+  template: operator/role.yaml
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - notContains:
+      path: rules
+      content:
+        apiGroups: [""]
+        resources: ["secrets"]
+        resourceNames: ["sandbox-gateway-root-ca"]
+        verbs: ["get", "update"]
+- it: serves the issuer port on the operator Service and pod
+  set:
+    sandboxGateway.issuer.port: 9446
+  asserts:
+  - equal:
+      path: spec.ports
+      value:
+      - {port: 4002, targetPort: 4002, protocol: TCP, name: trigger}
+      - {name: gateway-issuer, port: 9446, targetPort: gateway-issuer, protocol: TCP}
+    template: operator/service.yaml
+  - contains:
+      path: spec.template.spec.containers[0].ports
+      content: {name: gateway-issuer, containerPort: 9446, protocol: TCP}
+    template: operator/deployment.yaml
+- it: keeps one unnamed Service port and no issuer port when disabled
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - equal:
+      path: spec.ports
+      value:
+      - {port: 4002, targetPort: 4002, protocol: TCP}
+    template: operator/service.yaml
+  - notContains:
+      path: spec.template.spec.containers[0].ports
+      content: {name: gateway-issuer, containerPort: 8446, protocol: TCP}
+    template: operator/deployment.yaml
+- it: admits the issuer port in the operator NetworkPolicy
+  template: operator/networkpolicy.yaml
+  set:
+    global.networkPolicy.enabled: true
+  asserts:
+  - contains:
+      path: spec.ingress
+      content:
+        ports:
+        - {port: gateway-issuer, protocol: TCP}
+- it: narrows the issuer port to the given sources
+  template: operator/networkpolicy.yaml
+  set:
+    global.networkPolicy.enabled: true
+    sandboxGateway.issuer.networkPolicy.ingressFrom:
+    - ipBlock: {cidr: 10.0.0.0/16}
+  asserts:
+  - contains:
+      path: spec.ingress
+      content:
+        ports:
+        - {port: gateway-issuer, protocol: TCP}
+        from:
+        - ipBlock: {cidr: 10.0.0.0/16}
+- it: has no issuer rule when disabled
+  template: operator/networkpolicy.yaml
+  set:
+    global.networkPolicy.enabled: true
+    capabilities.sandboxGateway: disable
+  asserts:
+  - notContains:
+      path: spec.ingress
+      content:
+        ports:
+        - {port: gateway-issuer, protocol: TCP}
 - it: writes the trust webhook block into the operator config
   template: operator/configmap.yaml
   set:
@@ -127,7 +250,17 @@ tests:
   asserts:
   - matchRegex:
       path: data["config.json"]
-      pattern: '"sandboxGateway": \{\s*"trustWebhook": \{\s*"bundleConfigMap": "sandbox-gateway-trust",\s*"bundleKey": "ca.crt",\s*"initImage": "quay.io/kubescape/operator:v[^"]+",\s*"nssInitImage": "",\s*"gatewayPort": 19443\s*\}\s*\}'
+      pattern: '"sandboxGateway": \{\s*"issuerPort": 8446,\s*"serviceAccount": "sandbox-gateway",\s*"daemonSet": "sandbox-gateway",\s*"serviceName": "operator",\s*"trustWebhook": \{\s*"bundleConfigMap": "sandbox-gateway-trust",\s*"bundleKey": "ca.crt",\s*"initImage": "quay.io/kubescape/operator:v[^"]+",\s*"nssInitImage": "",\s*"gatewayPort": 19443\s*\}\s*\}'
+- it: names the gateway, the operator Service and the issuer port from the values
+  template: operator/configmap.yaml
+  set:
+    sandboxGateway.name: gw
+    operator.name: op
+    sandboxGateway.issuer.port: 9446
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"issuerPort": 9446,\s*"serviceAccount": "gw",\s*"daemonSet": "gw",\s*"serviceName": "op",'
 - it: follows the operator image and the trust webhook values
   template: operator/configmap.yaml
   set:

@@ -53,11 +53,18 @@ rules:
   - apiGroups: ["kubescape.io"]
     resources: ["sandboxpolicies", "clustersandboxpolicies"]
     verbs: ["get", "list", "watch"]
-  # The trust bundle, listed with a metadata.name field selector.
+  # Bundle sync: the trust bundle ConfigMap in each covered namespace, created when missing.
   - apiGroups: [""]
     resources: ["configmaps"]
     resourceNames: [{{ .Values.sandboxGateway.trustWebhook.bundleConfigMap | quote }}]
-    verbs: ["get", "list", "watch"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  # Intermediate signing: the node controller's projected token.
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
   {{- end }}
   {{- if eq .Values.capabilities.remediation "enable" }}
   # Post-scan remediation (opt-in). These mutating verbs are granted only when

@@ -6,25 +6,28 @@ matches the snapshot:
         # Copy of deploy/envoy/envoy.yaml from kubescape/sandbox-gateway; keep the two in step.
         # Envoy bootstrap for the per-node egress gateway. Floor: Envoy 1.40 (tested image: 1.40.2).
         #
-        # This file holds only what never changes while Envoy runs: the clusters and the admin
-        # socket. The two listeners come from the node controller over LDS, because the set of
-        # decrypted hostnames and the pods on the node change all the time. The redirect listener:
+        # This file holds only what never changes while Envoy runs: the clusters, the stats and
+        # memory settings and the admin socket. The two listeners and every leaf certificate come
+        # from the node controller over one delta ADS stream. The redirect listener:
         #
-        #   redirected pod connection -> tls_inspector reads the SNI
-        #     - the pod's policy decrypts that name: the name's own chain terminates TLS with a
-        #       leaf from the node controller (SDS) -> ext_proc -> re-originated to the provider
-        #     - anything else from a pod on this node: passed through undecrypted, to the
-        #       destination the pod was connecting to
+        #   redirected pod connection -> original_dst restores the destination, then the
+        #   listener filters wait up to 1s for the client's first bytes
+        #     - TLS: the TLS chain terminates it with a leaf minted on demand for the SNI
+        #       (on_demand_secret over ADS) -> ext_proc -> TLS to the original destination,
+        #       its certificate checked against the Host
+        #     - plain HTTP: the HTTP chain -> ext_proc -> the original destination
+        #     - anything else, or nothing in time: the L4 chain, to the original destination
         #     - a source that is no pod on this node: no chain, the connection is reset
         #
         # The health listener (port 18444) answers node-agent's probes, from on-node sources only:
         #   /healthz/envoy by Envoy, /healthz/processor by the processor, /healthz/certs by the
-        #   node controller.
+        #   node controller. It bypasses the overload manager, so overload never fails a probe.
         #
-        # The chains themselves are internal/xds/templates/*.yaml.
+        # The chains themselves are internal/xds/templates/*.yaml. static_resources stays last:
+        # test stacks append clusters to this file.
 
-        # Envoy needs both to open an xDS stream. The DaemonSet overrides the id per node with
-        # --service-node.
+        # Envoy needs both to open an xDS stream, and aborts on the first handshake without them.
+        # The DaemonSet overrides the id per node with --service-node.
         node:
           id: sandbox-gateway
           cluster: sandbox-gateway
@@ -38,32 +41,65 @@ matches the snapshot:
           address: { pipe: { path: /run/sandbox-gateway/envoy-admin.sock, mode: 432 } }
 
         dynamic_resources:
+          # One delta stream for listeners and secrets. Per-secret streams were capped by the
+          # cluster's max_requests, and new names hung past 1,023.
+          ads_config:
+            api_type: DELTA_GRPC
+            transport_api_version: V3
+            grpc_services: [{ envoy_grpc: { cluster_name: xds } }]
+            set_node_on_first_message_only: true
           lds_config:
             resource_api_version: V3
+            ads: {}
             # Wait for the node controller without a limit. With the default (15s) an Envoy that
             # starts while the node controller is down would come up with no redirect listener
             # and look healthy; this way it serves nothing until it has its listeners.
             initial_fetch_timeout: 0s
-            api_config_source:
-              api_type: GRPC
-              transport_api_version: V3
-              grpc_services: [{ envoy_grpc: { cluster_name: xds } }]
+
+        # Per-name stats cost about 9 KiB a name and nothing reads them; the certificate time
+        # comes from the node controller, not from these.
+        stats_config:
+          stats_matcher:
+            exclusion_list:
+              patterns:
+              - safe_regex: { regex: '^sds\..*' }
+              - safe_regex: { regex: '.*on_demand_secret\.ssl\.certificate\..*' }
+
+        # Give memory freed by released names back to the system. tcmalloc keeps it otherwise.
+        memory_allocator_manager:
+          bytes_to_release: 104857600
+          memory_release_interval: 1s
+
+        # Near the heap limit, give memory back, then shed new requests on the redirect listener
+        # with a 503. Connections are never refused: a refused connection fails the pod's call
+        # with no answer. The processor sheds first, with the provider's own overload error, at
+        # its per-pod and node request limits.
+        #
+        # Envoy must be started with run-envoy.sh, which replaces max_heap_size_bytes with a share
+        # of the container's memory limit. The value here is a placeholder: left as is, a container
+        # limit near or under it gets Envoy OOM-killed before overload fires.
+        overload_manager:
+          refresh_interval: 0.25s
+          resource_monitors:
+          - name: envoy.resource_monitors.fixed_heap
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.resource_monitors.fixed_heap.v3.FixedHeapConfig
+              max_heap_size_bytes: 1073741824 # placeholder; run-envoy.sh sets it
+          actions:
+          - name: envoy.overload_actions.shrink_heap
+            triggers: [{ name: envoy.resource_monitors.fixed_heap, threshold: { value: 0.90 } }]
+          - name: envoy.overload_actions.stop_accepting_requests
+            triggers: [{ name: envoy.resource_monitors.fixed_heap, threshold: { value: 0.98 } }]
 
         static_resources:
           clusters:
-          # Decrypted requests. The dynamic forward proxy resolves the Host header, which each
-          # chain's route restricts to the chain's own name; the upstream certificate is checked
-          # against that name.
-          - name: dfp
+          # Requests decrypted on the TLS chain go to the connection's original destination,
+          # over TLS. auto_sni takes the name from the Host and sends none for an IP Host; the
+          # upstream certificate is checked against the same name, or the IP by exact match.
+          - name: orig_dst_tls
+            type: ORIGINAL_DST
             lb_policy: CLUSTER_PROVIDED
-            cluster_type:
-              name: envoy.clusters.dynamic_forward_proxy
-              typed_config:
-                "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
-                # Must equal the cache in internal/xds/templates/decrypt_chain.yaml.
-                dns_cache_config:
-                  name: dfp_cache
-                  dns_lookup_family: V4_ONLY
+            connect_timeout: 5s
             typed_extension_protocol_options:
               envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
                 "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
@@ -78,15 +114,15 @@ matches the snapshot:
                   validation_context:
                     trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
 
-          # Passthrough connections go to their original destination: the address the pod was
-          # connecting to, which the listener's original_dst filter restored from the kernel's
-          # connection table. A connection with no restored address is refused here.
+          # Plain HTTP and L4 connections go to their original destination: the address the pod
+          # was connecting to, which the listener's original_dst filter restored from the
+          # kernel's connection table. A connection with no restored address is refused here.
           - name: orig_dst
             type: ORIGINAL_DST
             lb_policy: CLUSTER_PROVIDED
             connect_timeout: 5s
 
-          # The node controller: listeners (LDS) and leaf certificates (SDS).
+          # The node controller: the ADS stream.
           - name: xds
             type: STATIC
             connect_timeout: 1s
@@ -120,6 +156,71 @@ matches the snapshot:
             load_assignment:
               cluster_name: node_controller
               endpoints: [{ lb_endpoints: [{ endpoint: { address: { pipe: { path: /run/kubescape-sandbox/gateway.sock } } } }] }]
+      run-envoy.sh: |
+        #!/bin/sh
+        # Copy of deploy/envoy/run-envoy.sh from kubescape/sandbox-gateway; keep the two in step.
+        # Starts Envoy with the overload manager's heap limit set from the container's memory limit.
+        # Envoy must be started this way: the bootstrap's max_heap_size_bytes is only a placeholder.
+        #
+        #   ENVOY_HEAP_PERCENT    share of the memory limit the heap may use (default 80)
+        #   ENVOY_MAX_HEAP_BYTES  the heap limit itself, for a container with no memory limit;
+        #                         it must stay under the memory limit when there is one
+        #   ENVOY_BOOTSTRAP       the bootstrap (default /etc/envoy/envoy.yaml)
+        #   ENVOY_RENDERED        where the bootstrap with the limit is written (default
+        #                         /run/sandbox-gateway/envoy.yaml)
+        #
+        # With neither a memory limit nor ENVOY_MAX_HEAP_BYTES, Envoy does not start. Arguments are
+        # passed to Envoy.
+        set -eu
+
+        cg=${CGROUP_DIR:-/sys/fs/cgroup}
+        limit=
+        if [ -r "$cg/memory.max" ]; then
+          limit=$(cat "$cg/memory.max")
+        elif [ -r "$cg/memory/memory.limit_in_bytes" ]; then
+          limit=$(cat "$cg/memory/memory.limit_in_bytes")
+        fi
+        case "$limit" in '' | max | *[!0-9]*) limit= ;; esac
+        # cgroup v1 reports no limit as a number near 2^63.
+        if [ ${#limit} -ge 19 ]; then limit=; fi
+
+        percent=${ENVOY_HEAP_PERCENT:-80}
+        case "$percent" in '' | *[!0-9]*)
+          echo "run-envoy: ENVOY_HEAP_PERCENT '$percent' is not a whole number" >&2
+          exit 1
+          ;;
+        esac
+        if [ "$percent" -lt 1 ] || [ "$percent" -gt 99 ]; then
+          echo "run-envoy: ENVOY_HEAP_PERCENT $percent is not between 1 and 99" >&2
+          exit 1
+        fi
+
+        if [ -n "${ENVOY_MAX_HEAP_BYTES:-}" ]; then
+          heap=$ENVOY_MAX_HEAP_BYTES
+        elif [ -n "$limit" ]; then
+          heap=$((limit / 100 * percent))
+        else
+          echo "run-envoy: no container memory limit; set one, or ENVOY_MAX_HEAP_BYTES" >&2
+          exit 1
+        fi
+        case "$heap" in '' | 0 | *[!0-9]*)
+          echo "run-envoy: bad heap limit '$heap'" >&2
+          exit 1
+          ;;
+        esac
+        if [ -n "$limit" ] && [ "$heap" -ge "$limit" ]; then
+          echo "run-envoy: heap limit $heap is not under the memory limit $limit" >&2
+          exit 1
+        fi
+
+        out=${ENVOY_RENDERED:-/run/sandbox-gateway/envoy.yaml}
+        sed "s/^\( *max_heap_size_bytes:\) [0-9]*\(.*\)$/\1 $heap\2/" "${ENVOY_BOOTSTRAP:-/etc/envoy/envoy.yaml}" >"$out"
+        if ! grep -Eq "max_heap_size_bytes: $heap( |$)" "$out"; then
+          echo "run-envoy: the bootstrap has no max_heap_size_bytes" >&2
+          exit 1
+        fi
+        echo "run-envoy: heap limit $heap bytes (memory limit ${limit:-none})" >&2
+        exec "${ENVOY_BIN:-envoy}" -c "$out" "$@"
     kind: ConfigMap
     metadata:
       annotations: null
@@ -163,7 +264,7 @@ matches the snapshot:
       template:
         metadata:
           annotations:
-            checksum/envoy-config: 8b58b8057332e2dc3b06117000f27bc6f71d4e1bdc018a907af4061fa113cc31
+            checksum/envoy-config: b5c9e6917442e5ba3a24d00b0a9ef009c131fdb5b1f6bbcc02a164cb68ad9ab8
           labels:
             app: sandbox-gateway
             app.kubernetes.io/component: sandbox-gateway
@@ -178,8 +279,6 @@ matches the snapshot:
         spec:
           containers:
             - args:
-                - -c
-                - /etc/sandbox-gateway/envoy.yaml
                 - --service-node
                 - $(NODE_NAME)
                 - --disable-hot-restart
@@ -188,16 +287,13 @@ matches the snapshot:
                 - --drain-strategy
                 - immediate
               command:
-                - envoy
+                - sh
+                - /etc/envoy/run-envoy.sh
               env:
                 - name: NODE_NAME
                   valueFrom:
                     fieldRef:
                       fieldPath: spec.nodeName
-                - name: POD_NAME
-                  valueFrom:
-                    fieldRef:
-                      fieldPath: metadata.name
               image: envoyproxy/envoy:v1.40.2
               imagePullPolicy: IfNotPresent
               lifecycle:
@@ -214,8 +310,8 @@ matches the snapshot:
                   command:
                     - /sandbox-gateway-bin/drainctl
                     - ready
-                periodSeconds: 1
-                timeoutSeconds: 2
+                periodSeconds: 2
+                timeoutSeconds: 1
               resources:
                 limits:
                   memory: 512Mi
@@ -235,7 +331,7 @@ matches the snapshot:
                   name: run
                 - mountPath: /run/sandbox-gateway
                   name: admin
-                - mountPath: /etc/sandbox-gateway
+                - mountPath: /etc/envoy
                   name: envoy-config
                   readOnly: true
                 - mountPath: /sandbox-gateway-bin
@@ -244,9 +340,12 @@ matches the snapshot:
                 - mountPath: /tmp
                   name: tmp
             - args:
-                - --name-cap=256
+                - --issuer-url=https://operator.kubescape.svc:8446
+                - --issuer-token=/var/run/secrets/sandbox-gateway/token
+                - --trust-bundle=/etc/sandbox-gateway/trust/ca.crt
+                - --rotation-file=/etc/sandbox-gateway/trust/rotation.json
+                - --name-cap=5000
                 - --leaf-ttl=1h
-                - --intermediate-ttl=24h
                 - --listener-port=18443
                 - --health-port=18444
                 - --debug-addr=
@@ -273,8 +372,6 @@ matches the snapshot:
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
-                  add:
-                    - BPF
                   drop:
                     - ALL
                 readOnlyRootFilesystem: true
@@ -285,11 +382,16 @@ matches the snapshot:
                   name: run
                 - mountPath: /run/sandbox-gateway
                   name: admin
-                - mountPath: /sys/fs/bpf
-                  name: bpf
+                - mountPath: /var/run/secrets/sandbox-gateway
+                  name: issuer-token
+                  readOnly: true
+                - mountPath: /etc/sandbox-gateway/trust
+                  name: trust
                   readOnly: true
             - args:
                 - --stale-after=5m
+                - --max-pod-requests=64
+                - --max-node-requests=1024
                 - --otlp-endpoint=
                 - --debug-addr=
               env:
@@ -299,6 +401,12 @@ matches the snapshot:
                       fieldPath: spec.nodeName
                 - name: SANDBOX_GATEWAY_SOCKET_GID
                   value: "101"
+                - name: ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: account
+                      name: cloud-secret
+                      optional: true
               image: quay.io/kubescape/sandbox-gateway-processor:v0.0.1
               imagePullPolicy: IfNotPresent
               lifecycle:
@@ -338,8 +446,15 @@ matches the snapshot:
               image: envoyproxy/envoy:v1.40.2
               imagePullPolicy: IfNotPresent
               name: sysctl
+              resources:
+                limits:
+                  memory: 64Mi
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
               securityContext:
                 privileged: true
+                readOnlyRootFilesystem: true
                 runAsUser: 0
             - command:
                 - sh
@@ -348,6 +463,12 @@ matches the snapshot:
               image: envoyproxy/envoy:v1.40.2
               imagePullPolicy: IfNotPresent
               name: dirs
+              resources:
+                limits:
+                  memory: 64Mi
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
@@ -356,6 +477,7 @@ matches the snapshot:
                     - FOWNER
                   drop:
                     - ALL
+                readOnlyRootFilesystem: true
                 runAsGroup: 0
                 runAsUser: 0
               volumeMounts:
@@ -371,6 +493,12 @@ matches the snapshot:
               image: quay.io/kubescape/sandbox-gateway-drainctl:v0.0.1
               imagePullPolicy: IfNotPresent
               name: drain-helper
+              resources:
+                limits:
+                  memory: 64Mi
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
@@ -384,6 +512,7 @@ matches the snapshot:
                   name: bin
           nodeSelector:
             kubernetes.io/os: linux
+          priorityClassName: kubescape-critical
           securityContext:
             seccompProfile:
               type: RuntimeDefault
@@ -409,6 +538,17 @@ matches the snapshot:
             - configMap:
                 name: sandbox-gateway-envoy
               name: envoy-config
+            - name: issuer-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: sandbox-gateway.kubescape.io
+                      expirationSeconds: 3600
+                      path: token
+            - configMap:
+                name: sandbox-gateway-trust
+                optional: true
+              name: trust
       updateStrategy:
         rollingUpdate:
           maxSurge: 1

@@ -1,25 +1,28 @@
 # Copy of deploy/envoy/envoy.yaml from kubescape/sandbox-gateway; keep the two in step.
 # Envoy bootstrap for the per-node egress gateway. Floor: Envoy 1.40 (tested image: 1.40.2).
 #
-# This file holds only what never changes while Envoy runs: the clusters and the admin
-# socket. The two listeners come from the node controller over LDS, because the set of
-# decrypted hostnames and the pods on the node change all the time. The redirect listener:
+# This file holds only what never changes while Envoy runs: the clusters, the stats and
+# memory settings and the admin socket. The two listeners and every leaf certificate come
+# from the node controller over one delta ADS stream. The redirect listener:
 #
-#   redirected pod connection -> tls_inspector reads the SNI
-#     - the pod's policy decrypts that name: the name's own chain terminates TLS with a
-#       leaf from the node controller (SDS) -> ext_proc -> re-originated to the provider
-#     - anything else from a pod on this node: passed through undecrypted, to the
-#       destination the pod was connecting to
+#   redirected pod connection -> original_dst restores the destination, then the
+#   listener filters wait up to 1s for the client's first bytes
+#     - TLS: the TLS chain terminates it with a leaf minted on demand for the SNI
+#       (on_demand_secret over ADS) -> ext_proc -> TLS to the original destination,
+#       its certificate checked against the Host
+#     - plain HTTP: the HTTP chain -> ext_proc -> the original destination
+#     - anything else, or nothing in time: the L4 chain, to the original destination
 #     - a source that is no pod on this node: no chain, the connection is reset
 #
 # The health listener (port 18444) answers node-agent's probes, from on-node sources only:
 #   /healthz/envoy by Envoy, /healthz/processor by the processor, /healthz/certs by the
-#   node controller.
+#   node controller. It bypasses the overload manager, so overload never fails a probe.
 #
-# The chains themselves are internal/xds/templates/*.yaml.
+# The chains themselves are internal/xds/templates/*.yaml. static_resources stays last:
+# test stacks append clusters to this file.
 
-# Envoy needs both to open an xDS stream. The DaemonSet overrides the id per node with
-# --service-node.
+# Envoy needs both to open an xDS stream, and aborts on the first handshake without them.
+# The DaemonSet overrides the id per node with --service-node.
 node:
   id: sandbox-gateway
   cluster: sandbox-gateway
@@ -33,32 +36,65 @@ admin:
   address: { pipe: { path: /run/sandbox-gateway/envoy-admin.sock, mode: 432 } }
 
 dynamic_resources:
+  # One delta stream for listeners and secrets. Per-secret streams were capped by the
+  # cluster's max_requests, and new names hung past 1,023.
+  ads_config:
+    api_type: DELTA_GRPC
+    transport_api_version: V3
+    grpc_services: [{ envoy_grpc: { cluster_name: xds } }]
+    set_node_on_first_message_only: true
   lds_config:
     resource_api_version: V3
+    ads: {}
     # Wait for the node controller without a limit. With the default (15s) an Envoy that
     # starts while the node controller is down would come up with no redirect listener
     # and look healthy; this way it serves nothing until it has its listeners.
     initial_fetch_timeout: 0s
-    api_config_source:
-      api_type: GRPC
-      transport_api_version: V3
-      grpc_services: [{ envoy_grpc: { cluster_name: xds } }]
+
+# Per-name stats cost about 9 KiB a name and nothing reads them; the certificate time
+# comes from the node controller, not from these.
+stats_config:
+  stats_matcher:
+    exclusion_list:
+      patterns:
+      - safe_regex: { regex: '^sds\..*' }
+      - safe_regex: { regex: '.*on_demand_secret\.ssl\.certificate\..*' }
+
+# Give memory freed by released names back to the system. tcmalloc keeps it otherwise.
+memory_allocator_manager:
+  bytes_to_release: 104857600
+  memory_release_interval: 1s
+
+# Near the heap limit, give memory back, then shed new requests on the redirect listener
+# with a 503. Connections are never refused: a refused connection fails the pod's call
+# with no answer. The processor sheds first, with the provider's own overload error, at
+# its per-pod and node request limits.
+#
+# Envoy must be started with run-envoy.sh, which replaces max_heap_size_bytes with a share
+# of the container's memory limit. The value here is a placeholder: left as is, a container
+# limit near or under it gets Envoy OOM-killed before overload fires.
+overload_manager:
+  refresh_interval: 0.25s
+  resource_monitors:
+  - name: envoy.resource_monitors.fixed_heap
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.resource_monitors.fixed_heap.v3.FixedHeapConfig
+      max_heap_size_bytes: 1073741824 # placeholder; run-envoy.sh sets it
+  actions:
+  - name: envoy.overload_actions.shrink_heap
+    triggers: [{ name: envoy.resource_monitors.fixed_heap, threshold: { value: 0.90 } }]
+  - name: envoy.overload_actions.stop_accepting_requests
+    triggers: [{ name: envoy.resource_monitors.fixed_heap, threshold: { value: 0.98 } }]
 
 static_resources:
   clusters:
-  # Decrypted requests. The dynamic forward proxy resolves the Host header, which each
-  # chain's route restricts to the chain's own name; the upstream certificate is checked
-  # against that name.
-  - name: dfp
+  # Requests decrypted on the TLS chain go to the connection's original destination,
+  # over TLS. auto_sni takes the name from the Host and sends none for an IP Host; the
+  # upstream certificate is checked against the same name, or the IP by exact match.
+  - name: orig_dst_tls
+    type: ORIGINAL_DST
     lb_policy: CLUSTER_PROVIDED
-    cluster_type:
-      name: envoy.clusters.dynamic_forward_proxy
-      typed_config:
-        "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
-        # Must equal the cache in internal/xds/templates/decrypt_chain.yaml.
-        dns_cache_config:
-          name: dfp_cache
-          dns_lookup_family: V4_ONLY
+    connect_timeout: 5s
     typed_extension_protocol_options:
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
@@ -73,15 +109,15 @@ static_resources:
           validation_context:
             trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
 
-  # Passthrough connections go to their original destination: the address the pod was
-  # connecting to, which the listener's original_dst filter restored from the kernel's
-  # connection table. A connection with no restored address is refused here.
+  # Plain HTTP and L4 connections go to their original destination: the address the pod
+  # was connecting to, which the listener's original_dst filter restored from the
+  # kernel's connection table. A connection with no restored address is refused here.
   - name: orig_dst
     type: ORIGINAL_DST
     lb_policy: CLUSTER_PROVIDED
     connect_timeout: 5s
 
-  # The node controller: listeners (LDS) and leaf certificates (SDS).
+  # The node controller: the ADS stream.
   - name: xds
     type: STATIC
     connect_timeout: 1s

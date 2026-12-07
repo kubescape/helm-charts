@@ -1,22 +1,26 @@
 # Sandbox gateway DaemonSet
 
 `capabilities.sandboxGateway: enable` deploys the per-node egress gateway of the
-SandboxPolicy `http` section, the trust webhook configuration that prepares
-workload pods for it, and the gateway inputs of node-agent. It is experimental.
+SandboxPolicy `http` section, the operator wiring it depends on (the trust webhook and the
+intermediate signing endpoint), and the gateway inputs of node-agent. It is experimental.
 
 It needs:
 
 - the SandboxPolicy CRDs (`templates/sandbox-policy-crds/`);
+- `capabilities.operator: enable`: the operator serves the trust webhook and signs each node
+  controller's intermediate CA;
 - `capabilities.admissionController: enable` with `certificates.strategy: template`:
   the operator's admission server serves the trust webhook with its certificate, and the
   `initContainer` strategy patches the caBundle of the validating webhook only;
 - Kubernetes 1.30 or later (the native `sleep` preStop action);
 - tags for the node controller, processor and drain helper images
   (`sandboxGateway.*.image.tag`), which have no published release yet;
+- a memory limit on the Envoy container (`sandboxGateway.envoy.resources.limits.memory`);
 - for the redirect itself, `nodeAgent.sandboxPolicy.enabled` and a node-agent release that
   reads the `sandboxPolicyGateway*` keys.
 
-Rendering fails with a message naming the setting when one of the first four is missing.
+Rendering fails with a message naming the setting when one of the first six is missing, or
+when `sandboxGateway.captureConfig.reportReceiverUrl` is set and is not `https`.
 
 ## The DaemonSet
 
@@ -24,22 +28,38 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
 
 | Container | User | Role |
 |---|---|---|
-| `envoy` | 101:101 (the image's) | Listener `sandboxGateway.listenerPort` (18443) and health listener `sandboxGateway.healthPort` (18444), both from the node controller over LDS |
-| `node-controller` | 65532 | Listeners, leaf certificates, the node's `SandboxGatewayNodeStatus` |
+| `envoy` | 101:101 (the image's) | Listener `sandboxGateway.listenerPort` (18443) and health listener `sandboxGateway.healthPort` (18444), both from the node controller over delta ADS |
+| `node-controller` | 65532 | Listeners, a leaf certificate for each SNI, the node's intermediate from the operator, the capture config download, the node's `SandboxGatewayNodeStatus` |
 | `processor` | 65532 | Envoy's external processor; opens node-agent's pinned maps under `/sys/fs/bpf` |
 
 - `/run/kubescape-sandbox` is a hostPath (`DirectoryOrCreate`) shared with node-agent and with
   the next pod generation. The `dirs` init container makes it owner 65532, group 101, mode 0750.
   The node controller and the processor run with `SANDBOX_GATEWAY_SOCKET_GID=101` and
   `supplementalGroups: [101]`, so their sockets (0660) are Envoy's group.
-- Envoy's admin socket is in a pod-private emptyDir (`/run/sandbox-gateway`), never in the
-  shared directory.
-- The node controller and the processor mount `/sys/fs/bpf` read-only and keep only `CAP_BPF`.
-  Today only the processor opens maps there.
+- Envoy's admin socket and its rendered bootstrap are in a pod-private emptyDir
+  (`/run/sandbox-gateway`), never in the shared directory.
+- Only the processor mounts `/sys/fs/bpf` (read-only) and keeps `CAP_BPF`. The node controller
+  drops every capability.
 - Debug servers are off (`--debug-addr=`). No container declares a port and no Service exposes
   the pod.
-- The Envoy bootstrap is `assets/sandbox-gateway-envoy.yaml`, a copy of
-  `deploy/envoy/envoy.yaml` in kubescape/sandbox-gateway.
+- Every init container has `sandboxGateway.initContainers.resources` and a read-only root
+  filesystem.
+- Pods get `additionalAnnotations`. The priority class is `sandboxGateway.priorityClassName`,
+  else `kubescape-critical` when `configurations.priorityClass.enabled`, else
+  `customScheduling.priorityClassName`, like node-agent. An empty `sandboxGateway.nodeSelector`,
+  `tolerations` or `affinity` falls back to the `customScheduling` one, so the gateway lands on
+  the same tainted nodes as node-agent.
+
+### Envoy
+
+The ConfigMap `<sandboxGateway.name>-envoy`, mounted at `/etc/envoy`, holds the bootstrap
+(`assets/sandbox-gateway-envoy.yaml`) and `run-envoy.sh` (`assets/sandbox-gateway-run-envoy.sh`),
+copies of `deploy/envoy/` in kubescape/sandbox-gateway. Envoy is started with
+`sh /etc/envoy/run-envoy.sh`: the script reads the container's memory limit from its cgroup,
+writes the bootstrap with the overload manager's `max_heap_size_bytes` at 80% of it to
+`/run/sandbox-gateway/envoy.yaml`, and execs Envoy on that. Without a memory limit it refuses to
+start, so the chart refuses to render without one. Near the heap limit Envoy sheds new requests
+with a 503; the health listener bypasses the overload manager, so node-agent keeps the redirect.
 
 ### Upgrades that drain
 
@@ -51,8 +71,8 @@ health gate sees as a gateway outage. The chart rolls with `maxSurge: 1, maxUnav
    refuses the second pod. Envoy runs with `--disable-hot-restart`, whose abstract socket would
    collide on the host network.
 2. The new pod is Ready when its own Envoy reports `/ready` and two active listeners over its
-   admin socket (`drainctl ready`). An HTTP probe of the node port could be answered by the old
-   pod.
+   admin socket (`drainctl ready`, every 2 s with a 1 s timeout). An HTTP probe of the node port
+   could be answered by the old pod.
 3. The old Envoy's preStop (`drainctl drain -wait <drain>s`) stops its listeners at once
    (`--drain-strategy immediate`) and serves open streams for `sandboxGateway.drainSeconds`
    (30). The node controller and the processor stay up for drain + 3 s (`preStop: sleep`).
@@ -69,11 +89,53 @@ container (`sandboxGateway.drainHelper.image`); the Envoy image has no HTTP clie
 
 ### Certificates
 
-The node controller runs in its stand-in mode: with no `-ca-cert` it makes a root in memory
-and signs its own intermediate (`sandboxGateway.intermediateTTL`, 24h). The root changes on
-every pod start and nothing distributes it. Issuing node intermediates from a shared root,
-and distributing that root to workloads, waits on the PKI choice; the `TODO(PKI)` blocks in
-`values.yaml` and the DaemonSet template list what is left.
+The node controller gets its intermediate CA from the operator
+(`--issuer-url=https://<operator.name>.<namespace>.svc:<sandboxGateway.issuer.port>`, 8446):
+
+- a projected service-account token with audience `sandbox-gateway.kubescape.io`, bound to the
+  pod, at `/var/run/secrets/sandbox-gateway/token`, mounted on the node controller only;
+- the operator's ConfigMap `sandbox-gateway-trust` (`ca.crt`, `rotation.json`) mounted whole
+  at `/etc/sandbox-gateway/trust`, so the kubelet keeps it current. It is `optional`: the
+  operator writes it once its CA is ready, and the pod starts before that;
+- `NODE_NAME` from the downward API.
+
+The operator signs only for a pod of the DaemonSet `sandboxGateway.name` running as the
+service account `sandboxGateway.name`, for that pod's own node. The ConfigMap name is fixed:
+node-agent and the operator both use `sandbox-gateway-trust`.
+`sandboxGateway.trustWebhook.bundleConfigMap` names the bundle ConfigMap in workload
+namespaces only.
+
+### Capture config
+
+With `sandboxGateway.captureConfig.reportReceiverUrl` (https only), the node controller
+downloads the capture config every `captureConfig.interval` (5m) and writes it to an emptyDir
+at `/run/sandbox-gateway-capture`, which the processor mounts read-only and reads with
+`--capture-config=/run/sandbox-gateway-capture/config.json`. The node controller reads the
+cluster name from `clusterData.json` (the `global.cloudConfig` ConfigMap, at `/etc/config`)
+and the account and access key from the cloud secret (at `/etc/credentials`); both are mounted
+as directories, not `subPath`, so a rotated key reaches the file. Empty URL: no download, no
+mounts, and the processor records nothing. This needs a sandbox-gateway release with the
+capture config download.
+
+The processor also gets `ACCOUNT_ID` from the cloud secret (`optional`), the tenant on each
+exported record, and sheds inference requests past `sandboxGateway.maxPodRequests` (64) in
+flight per pod or `sandboxGateway.maxNodeRequests` (1024) on the node with the provider's own
+overload error.
+
+## Operator
+
+When the capability is on, the operator gets:
+
+- the `gateway-issuer` port (`sandboxGateway.issuer.port`) on its container and Service; the
+  Service's existing port is named `trigger`, since a Service with two ports must name both;
+- a `config.json` block `sandboxGateway`: `issuerPort`, `serviceAccount` and `daemonSet`
+  (`sandboxGateway.name`), `serviceName` (`operator.name`), and `trustWebhook`
+  (`bundleConfigMap`, `bundleKey`, `initImage` defaulting to the operator image,
+  `nssInitImage`, `gatewayPort` = `sandboxGateway.listenerPort`);
+- an ingress rule for the issuer port in its NetworkPolicy. The gateway pods use the host
+  network, so a pod selector does not match them; the rule admits any source unless
+  `sandboxGateway.issuer.networkPolicy.ingressFrom` lists the node CIDRs. Each request that
+  passes the operator's rate limits costs a TokenReview.
 
 ## RBAC
 
@@ -87,22 +149,32 @@ The gateway's cluster role (`sandboxGateway.name`):
 | `pods`, `namespaces` | `list`, `watch` | the node view (pods by `spec.nodeName` field selector) |
 | `nodes` | `get` | the status object's owner reference |
 
-node-agent gets, when the capability is on:
+The operator gets:
 
-- a Role in the release namespace: `get`, `watch` on ConfigMap
-  `sandboxGateway.trustWebhook.bundleConfigMap` by name (node-agent reads the rotation state
-  with a `get`);
-- a Role in the namespace of `sandboxGateway.dnsService`: `get` on that Service by name and
-  `list` on `discovery.k8s.io` EndpointSlices (listed with the Service's label selector, which
-  RBAC cannot restrict);
-- `list` on `networking.k8s.io` `servicecidrs` in its cluster role.
+| Resource | Verbs | Scope | For |
+|---|---|---|---|
+| `sandboxpolicies`, `clustersandboxpolicies` | `get`, `list`, `watch` | cluster | the trust webhook |
+| ConfigMap `sandboxGateway.trustWebhook.bundleConfigMap` | `get`, `list`, `watch`, `update` | cluster, by name | the bundle sync |
+| `configmaps` | `create` | cluster | the bundle sync creates a missing bundle |
+| `tokenreviews` | `create` | cluster | checking the node controller's token |
+| Secret `sandbox-gateway-root-ca` | `get`, `update` | release namespace, by name | the root CA |
+| `secrets` | `create` | release namespace | the first root |
+
+The operator's existing roles already cover the rest: ConfigMaps in its namespace (the trust
+ConfigMap), and `get` on pods and DaemonSets.
+
+node-agent gets:
+
+- a Role in the release namespace: `get`, `watch` on the ConfigMap `sandbox-gateway-trust` by
+  name (node-agent reads the rotation state with a `get`);
+- a Role in `default`: `get` on the Service `kubernetes` and `list` on EndpointSlices, for the
+  `kubernetes-api` bypass keyword;
+- a Role in `kube-system`: `list` on Services and EndpointSlices, for the cluster DNS service
+  behind bypass names.
 
 node-agent's existing cluster role already reads every ConfigMap and Service in the cluster, so
 these Roles do not narrow what node-agent can read; they keep the gateway's needs working if
 that rule is narrowed.
-
-The operator's cluster role gains `get`, `list`, `watch` on the two policy kinds and on the
-bundle ConfigMap by name (the operator lists it with a `metadata.name` field selector).
 
 ## Trust webhook
 
@@ -116,26 +188,25 @@ annotations it sets; `reinvocationPolicy: IfNeeded` covers an injector that runs
 `failurePolicy: Ignore`: a pod the webhook did not prepare is left unbound by node-agent and
 goes direct. The release namespace and `kube-system` are excluded.
 
-The operator's `config.json` gets a `sandboxGateway.trustWebhook` block: `bundleConfigMap`,
-`bundleKey`, `initImage` (default: the operator image), `nssInitImage` and `gatewayPort`
-(= `sandboxGateway.listenerPort`).
-
 ## node-agent keys
 
 With `nodeAgent.sandboxPolicy.enabled` too, node-agent's config gets
 `sandboxPolicyGatewayEnabled`, the two ports, `sandboxPolicyGatewayTrustNamespace`, the gate
 timers (`sandboxPolicyGatewayProbeInterval`, `ProbeTimeout`, `HealthyFor`,
-`CertificateMargin`), `sandboxPolicyGatewayDNSService`, and the outbound limit node-agent puts
-on the gateway pods (a NetworkPolicy does not apply to host-network pods):
+`CertificateMargin`), and the outbound limit node-agent puts on the gateway pods (a
+NetworkPolicy does not apply to host-network pods):
 
 - `sandboxPolicyGatewayProxyNamespace` and `sandboxPolicyGatewayProxyPodSelector`
   (`app.kubernetes.io/component=<sandboxGateway.name>,app.kubernetes.io/instance=<release>`,
   the DaemonSet's pod labels);
-- `sandboxPolicyGatewayProxyAllowedDestinations`: `outboundLimit.dnsDestinations` (default:
-  the DNS Service's ClusterIP on port 53, looked up at install; `helm template` cannot look it
-  up, so set it there), `outboundLimit.otlpDestinations` and `outboundLimit.extraDestinations`;
-- `sandboxPolicyGatewayExemptCIDRs` from `outboundLimit.exemptCIDRs`. On EKS with the VPC CNI
-  node-agent cannot detect the pod and service ranges: set the VPC range, plus the service
-  range if it lies outside the VPC.
+- `sandboxPolicyGatewayProxyDeniedCIDRs` from `outboundLimit.deniedCIDRs`: ranges added to the
+  default deny set (loopback, link-local, cloud metadata). Pod, service, node and public
+  addresses are reachable by default, since node-agent redirects all TCP of a bound pod,
+  in-cluster traffic included;
+- `sandboxPolicyGatewayProxyAllowedDestinations` from `outboundLimit.allowedDestinations`:
+  exceptions inside the denied ranges, such as NodeLocal DNSCache (`169.254.20.10:53`).
+
+With the capability on, a `sandboxPolicyGateway*` key in `nodeAgent.config.extra` fails
+rendering, since the chart writes those keys itself.
 
 node-agent's NetworkPolicy (with `createEgressRules`) allows TCP `sandboxGateway.healthPort`.

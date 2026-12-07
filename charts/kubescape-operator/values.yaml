@@ -932,16 +932,31 @@ sandboxGateway:
     maxSurge: 1
     maxUnavailable: 0
 
-  # Most hostnames with a certificate and a filter chain on one node.
-  nameCap: 256
+  # Most names with a cached leaf on one node; a new name past it fails its handshake.
+  nameCap: 5000
   # Leaf validity; a leaf is renewed at half of it.
   leafTTL: 1h
-  # Validity of the node controller's stand-in intermediate; replaced at half of it.
-  intermediateTTL: 24h
   # A workload's policy this long without a source makes its decisions degraded.
   staleAfter: 5m
+  # Inference requests in flight per pod and per node; past either, new ones get the provider's overload error. 0: no limit.
+  maxPodRequests: 64
+  maxNodeRequests: 1024
   # OTLP/HTTP endpoint for the processor's transaction records (e.g. http://otel-collector:4318); empty sends none.
   otlpEndpoint: ""
+
+  # Capture config the node controller downloads for the processor.
+  captureConfig:
+    # Report receiver base URL, https only. Empty: no download, and the processor records nothing.
+    reportReceiverUrl: ""
+    # How often the capture config is downloaded.
+    interval: 5m
+
+  # The operator's endpoint that signs each node controller's intermediate CA.
+  issuer:
+    port: 8446
+    networkPolicy:
+      # Sources the operator NetworkPolicy admits to the issuer port. Empty admits any: the gateway pods use the host network, so list the node CIDRs to narrow it.
+      ingressFrom: []
 
   # node-agent's health gate on the gateway (sandboxPolicyGateway* keys).
   gate:
@@ -950,25 +965,20 @@ sandboxGateway:
     healthyFor: 10s
     certificateMargin: 5m
 
-  # Cluster DNS Service, <namespace>/<name>: node-agent trusts its answers, and the gateway may reach it.
-  dnsService: kube-system/kube-dns
-
   # Outbound limit node-agent puts on the gateway pods (a NetworkPolicy does not apply on the host network).
+  # Loopback, link-local and cloud metadata addresses are denied by default; pod, service, node and public addresses are not.
   outboundLimit:
-    # ip:port of the DNS server the gateway resolves with. Empty: the dnsService ClusterIP on port 53, looked up at install.
-    dnsDestinations: []
-    # ip:port of the OTLP endpoint the processor exports to.
-    otlpDestinations: []
-    # Other destinations the gateway may reach: "ip:port", "[ipv6]:port", or a CIDR or IP for every port.
-    extraDestinations: []
-    # sandboxPolicyGatewayExemptCIDRs; on EKS with the VPC CNI set the VPC range (plus the service range if outside it).
-    exemptCIDRs: []
+    # Destinations inside the denied ranges the gateway may still reach: "ip:port", "[ipv6]:port", or a CIDR or IP for every port (e.g. NodeLocal DNSCache 169.254.20.10:53).
+    allowedDestinations: []
+    # Extra ranges the gateway pods may not reach (sandboxPolicyGatewayProxyDeniedCIDRs).
+    deniedCIDRs: []
 
   envoy:
     image:
       repository: envoyproxy/envoy
       tag: v1.40.2
       pullPolicy: IfNotPresent
+    # The memory limit is required: Envoy's heap limit is set to 80% of it at start.
     resources:
       requests:
         cpu: 100m
@@ -1012,6 +1022,16 @@ sandboxGateway:
       tag: ""
       pullPolicy: IfNotPresent
 
+  # Resources of the sysctl, dirs and drain-helper init containers.
+  initContainers:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        memory: 64Mi
+
+  # Empty nodeSelector, tolerations, affinity and priorityClassName fall back to customScheduling (priorityClassName to kubescape-critical first, like node-agent).
   nodeSelector:
     kubernetes.io/os: linux
   tolerations: []
@@ -1020,22 +1040,13 @@ sandboxGateway:
 
   # Trust webhook served by the operator's admission server.
   trustWebhook:
-    # ConfigMap in the operator namespace with the roots pods must trust, and its key.
+    # Bundle ConfigMap in each workload namespace, and its key; the operator's own sandbox-gateway-trust keeps its fixed name.
     bundleConfigMap: sandbox-gateway-trust
     bundleKey: ca.crt
     # Image of the init container that builds the trust bundles; empty: the operator image.
     initImage: ""
     # Image of the Chromium NSS init container; empty: none.
     nssInitImage: ""
-
-  # TODO(PKI): waits on the choice between the operator's own CA and cert-manager/trust-manager.
-  # Not implemented here:
-  # - the issuer port on the operator Service;
-  # - the node controller's intermediate request: issuer URL, a projected service-account token
-  #   with audience sandbox-gateway.kubescape.io, and the trust bundle ConfigMap mounted;
-  # - the operator's RBAC for the root Secret (by name) and tokenreviews create;
-  # - distributing the bundle ConfigMap into workload namespaces.
-  # Until then each node controller signs from an in-memory stand-in root.
 
 nodeAgent:
   # Sandbox policy (node-agent enforcement: exec, and the privilege, network

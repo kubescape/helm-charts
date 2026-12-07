@@ -1,8 +1,6 @@
 {{- $components := fromYaml (include "components" .) }}
 {{- if and $components.nodeAgent.enabled (include "sandboxGateway.enabled" .) }}
 {{- $labels := dict "Chart" .Chart "Release" .Release "Values" .Values "app" .Values.nodeAgent.name "tier" .Values.global.namespaceTier }}
-{{- $dnsNamespace := splitList "/" .Values.sandboxGateway.dnsService | first }}
-{{- $dnsName := splitList "/" .Values.sandboxGateway.dnsService | last }}
 # node-agent reads the gateway's rotation state from the trust ConfigMap, and no other ConfigMap through this role.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -16,7 +14,7 @@ metadata:
 rules:
 - apiGroups: [""]
   resources: ["configmaps"]
-  resourceNames: [{{ .Values.sandboxGateway.trustWebhook.bundleConfigMap | quote }}]
+  resourceNames: [{{ include "sandboxGateway.trustConfigMap" . | quote }}]
   verbs: ["get", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -36,23 +34,29 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ .Values.nodeAgent.name }}-sandbox-gateway-trust
+{{- range $ns := list "default" "kube-system" }}
 ---
-# node-agent's DNS feed trusts answers from the cluster DNS Service's address and endpoints.
+# Bypass entries: the API server (default/kubernetes) and the cluster DNS service and endpoints in kube-system.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ .Values.nodeAgent.name }}-sandbox-gateway-dns
-  namespace: {{ $dnsNamespace }}
+  name: {{ $.Values.nodeAgent.name }}-sandbox-gateway-bypass
+  namespace: {{ $ns }}
   annotations:
-    {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 4 }}
+    {{- include "kubescape-operator.annotations" (dict "Values" $.Values) | nindent 4 }}
   labels:
     {{- include "kubescape-operator.labels" $labels | nindent 4 }}
 rules:
+{{- if eq $ns "default" }}
 - apiGroups: [""]
   resources: ["services"]
-  resourceNames: [{{ $dnsName | quote }}]
+  resourceNames: ["kubernetes"]
   verbs: ["get"]
-# Listed with the Service's label selector; a list cannot be restricted by name.
+{{- else }}
+- apiGroups: [""]
+  resources: ["services"]
+  verbs: ["list"]
+{{- end }}
 - apiGroups: ["discovery.k8s.io"]
   resources: ["endpointslices"]
   verbs: ["list"]
@@ -60,18 +64,19 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ .Values.nodeAgent.name }}-sandbox-gateway-dns
-  namespace: {{ $dnsNamespace }}
+  name: {{ $.Values.nodeAgent.name }}-sandbox-gateway-bypass
+  namespace: {{ $ns }}
   annotations:
-    {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 4 }}
+    {{- include "kubescape-operator.annotations" (dict "Values" $.Values) | nindent 4 }}
   labels:
     {{- include "kubescape-operator.labels" $labels | nindent 4 }}
 subjects:
 - kind: ServiceAccount
-  name: {{ .Values.nodeAgent.name }}
-  namespace: {{ .Values.ksNamespace }}
+  name: {{ $.Values.nodeAgent.name }}
+  namespace: {{ $.Values.ksNamespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ .Values.nodeAgent.name }}-sandbox-gateway-dns
+  name: {{ $.Values.nodeAgent.name }}-sandbox-gateway-bypass
+{{- end }}
 {{- end }}
