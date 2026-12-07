@@ -19,9 +19,9 @@ sandbox-gateway-root-ca
 {{- if ne .Values.capabilities.operator "enable" }}
 {{- fail "capabilities.sandboxGateway requires capabilities.operator: enable (the operator serves the trust webhook and signs the node controllers' intermediates)" }}
 {{- end }}
-{{- $opTag := toString .Values.operator.image.tag }}
+{{- $opTag := regexReplaceAll "@.*$" (toString .Values.operator.image.tag) "" }}
 {{- if and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $opTag) (semverCompare "<0.2.280" $opTag) }}
-{{- fail (printf "capabilities.sandboxGateway requires an operator image with the gateway issuer and trust webhook, newer than v0.2.279 (got operator.image.tag %s)" $opTag) }}
+{{- fail (printf "capabilities.sandboxGateway requires an operator image with the gateway issuer and trust webhook, newer than v0.2.279 (got operator.image.tag %s)" (toString .Values.operator.image.tag)) }}
 {{- end }}
 {{- if ne .Values.capabilities.admissionController "enable" }}
 {{- fail "capabilities.sandboxGateway requires capabilities.admissionController: enable (the operator's admission server serves the sandbox-gateway trust webhook with its certificate)" }}
