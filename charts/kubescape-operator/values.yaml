@@ -1084,29 +1084,45 @@ nodeAgent:
     # (sandboxPolicyRuntimeHelperExemption). This is the node operator's
     # consent; when false, a Strict privilege section judges the hooks too.
     runtimeHelperExemption: false
-    # NRI start gate (kubescape/node-agent#1239, #1240; off by default):
-    # node-agent registers as an NRI plugin and binds exec enforcement before a
-    # Strict pod's container starts. Needs a runtime with NRI enabled; without
-    # it node-agent reports the gate Unavailable. Once the gate ran on a node,
-    # a node record keeps its cleanup rules after it is turned off, until an
+    # NRI start gate (off by default): node-agent registers as an NRI plugin
+    # and binds exec enforcement before a Strict pod's container starts.
+    # startGate.* needs a node-agent that includes kubescape/node-agent#1239
+    # and #1240; an older node-agent (the chart's default image until its bump
+    # to such a release) ignores these keys and reports no start gate status.
+    # On such a node-agent the gate needs a runtime with NRI enabled; without
+    # it the gate is reported Unavailable. Once the gate ran on a node, a node
+    # record keeps its cleanup rules after it is turned off, until an
     # authorized fence retirement or a reboot. See "NRI start gate" in
     # node-agent's docs/features/sandbox-policy.md.
+    #
+    # With sandboxPolicy.enabled, node-agent is granted `patch` on `nodes`
+    # whether or not the gate is on: it sets the
+    # sandbox.kubescape.io/start-gate label on its own Node (a merge patch of
+    # that key only) and must still be able to remove that label after the
+    # gate is turned off. A ClusterRole cannot limit this to the agent's own
+    # Node.
     startGate:
-      # sandboxPolicyStartGateEnabled. Requires sandboxPolicy.enabled. Also
-      # grants node-agent `patch` on `nodes`, for the
-      # sandbox.kubescape.io/start-gate label it sets on its own Node (a merge
-      # patch of that key only). A ClusterRole cannot limit this to the agent's
-      # own Node.
+      # sandboxPolicyStartGateEnabled. Requires sandboxPolicy.enabled. To turn
+      # the gate off, clear exemptionAnnotation as well (the render fails if
+      # it is set with the gate off).
       enabled: false
       # sandboxPolicyStartGateExemptionAnnotation: pods carrying this
       # annotation key are not held by the gate. Empty (default): no pod is
-      # exempt. It must equal the runtime's NRI default validator setting
-      # tolerate_missing_plugins_annotation, which this chart does not manage
-      # (containerd: [plugins.'io.containerd.nri.v1.nri'.default_validator] in
-      # the node's containerd config). Do not set it until an admission policy
-      # restricts who may set the annotation on pods and workload templates:
-      # until then any pod carrying it is exempt. See "Exempt pods" in
-      # node-agent's docs/features/sandbox-policy.md. Requires startGate.enabled.
+      # exempt. Requires startGate.enabled. A lowercase DNS subdomain of at
+      # most 63 characters (node-agent needs <key> and <key>/pod to be
+      # qualified annotation names). It must equal the runtime's NRI default
+      # validator setting tolerate_missing_plugins_annotation (containerd:
+      # [plugins.'io.containerd.nri.v1.nri'.default_validator] in the node's
+      # containerd config).
+      # Do not set it until both of node-agent's conditions ("Exempt pods" in
+      # node-agent's docs/features/sandbox-policy.md) hold:
+      # 1. an admission restriction on who may set the annotation, covering
+      #    workload templates as well as pods;
+      # 2. a chart that renders this key and the runtime's validator setting
+      #    from one value.
+      # This chart does not meet condition 2: the containerd setting is node
+      # configuration, which this chart does not manage. Until both hold, any
+      # pod carrying the annotation is exempt.
       exemptionAnnotation: ""
     # containerd socket and the cgroup control root node-agent uses for the
     # bindings (sandboxPolicyContainerdSocket, sandboxPolicyControlRoot). The

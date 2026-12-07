@@ -40,6 +40,8 @@
 {{- fail "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a string (empty: no pod is exempt)" }}
 {{- else if ne (trim (toString (default "" $exemption))) (toString (default "" $exemption)) }}
 {{- fail (printf "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must not have surrounding whitespace, got %q" $exemption) }}
+{{- else if and $exemption (or (gt (len $exemption) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $exemption))) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got %q" $exemption) }}
 {{- else if and $exemption (not $startGate.enabled) }}
 {{- fail "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation requires nodeAgent.sandboxPolicy.startGate.enabled (node-agent reads it only with the gate on)" }}
 {{- end }}

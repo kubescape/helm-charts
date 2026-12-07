@@ -400,7 +400,7 @@ tests:
       - failedTemplate:
           errorMessage: configure sandboxPolicyFileWriteActivity through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.sandboxPolicyFileWriteActivity
 
-  - it: writes no start gate keys and grants no node patch by default with sandboxPolicy enabled
+  - it: writes no start gate keys but grants node patch with sandboxPolicy enabled and the gate off
     templates:
       - node-agent/configmap.yaml
       - node-agent/clusterrole.yaml
@@ -417,7 +417,7 @@ tests:
           path: data["config.json"]
           pattern: sandboxPolicyStartGate
         template: node-agent/configmap.yaml
-      - notContains:
+      - contains:
           path: rules
           content:
             apiGroups: [""]
@@ -540,3 +540,113 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: configure sandboxPolicyStartGateEnabled through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.sandboxPolicyStartGateEnabled
+
+  - it: grants no node patch with sandboxPolicy off
+    template: node-agent/clusterrole.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["nodes"]
+            verbs: ["patch"]
+
+  - it: grants no node patch under sandboxSeccomp alone
+    template: node-agent/clusterrole.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.sandboxSeccomp: enable
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["nodes"]
+            verbs: ["patch"]
+
+  - it: refuses an exemption key that is not a short DNS subdomain (uppercase)
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "Tolerate.example.com"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got "Tolerate.example.com"'
+
+  - it: refuses an exemption key that is not a short DNS subdomain (slash)
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "example.com/tolerate"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got "example.com/tolerate"'
+
+  - it: refuses an exemption key that is not a short DNS subdomain (too long)
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'
+
+  - it: refuses an exemption key that is not a short DNS subdomain (trailing dot)
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "example.com."
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a lowercase DNS subdomain of at most 63 characters (node-agent needs <key> and <key>/pod to be qualified annotation names), got "example.com."'
+
+  - it: accepts a 63-character exemption key
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyStartGateExemptionAnnotation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",'
