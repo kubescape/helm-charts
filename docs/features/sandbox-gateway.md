@@ -9,18 +9,25 @@ It needs:
 - the SandboxPolicy CRDs (`templates/sandbox-policy-crds/`);
 - `capabilities.operator: enable`: the operator serves the trust webhook and signs each node
   controller's intermediate CA;
+- an operator image with the gateway issuer and trust webhook: `operator.image.tag` newer than
+  v0.2.279. No operator release has them yet, so a release tag up to v0.2.279 fails rendering;
+  a non-release tag (a dev build) is accepted;
 - `capabilities.admissionController: enable` with `certificates.strategy: template`:
   the operator's admission server serves the trust webhook with its certificate, and the
   `initContainer` strategy patches the caBundle of the validating webhook only;
 - Kubernetes 1.30 or later (the native `sleep` preStop action);
+- Linux 5.14 or later on the gateway nodes (`net.ipv4.tcp_migrate_req`). On an older kernel the
+  `sysctl` init container exits 1 with a message saying so, and the pod does not start there;
 - tags for the node controller, processor and drain helper images
   (`sandboxGateway.*.image.tag`), which have no published release yet;
 - a memory limit on the Envoy container (`sandboxGateway.envoy.resources.limits.memory`);
 - for the redirect itself, `nodeAgent.sandboxPolicy.enabled` and a node-agent release that
   reads the `sandboxPolicyGateway*` keys.
 
-Rendering fails with a message naming the setting when one of the first six is missing, or
-when `sandboxGateway.captureConfig.reportReceiverUrl` is set and is not `https`.
+Rendering fails with a message naming the setting when the operator, operator image, admission
+controller, certificate strategy, Kubernetes version, image tag (a null tag counts as missing)
+or Envoy memory limit requirement is not met, or when
+`sandboxGateway.captureConfig.reportReceiverUrl` is set and is not `https`.
 
 ## The DaemonSet
 
@@ -79,7 +86,9 @@ health gate sees as a gateway outage. The chart rolls with `maxSurge: 1, maxUnav
    `terminationGracePeriodSeconds` is drain + 15.
 4. The privileged `sysctl` init container sets `net.ipv4.tcp_migrate_req=1` on the node, so
    connections queued on the old Envoy's sockets move to the new one instead of being reset.
-   The setting is node-wide; pod sysctls are refused on the host network.
+   The setting is node-wide; pod sysctls are refused on the host network. A kernel without the
+   key (before 5.14) fails the init container with a message naming the requirement, shown in
+   the pod status (`FallbackToLogsOnError`), rather than skipping the write.
 
 A stream longer than the drain time is cut at the deadline. With `maxSurge: 1` nodes roll one
 at a time, about drain + 15 s each.

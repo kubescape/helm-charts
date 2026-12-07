@@ -440,9 +440,9 @@ matches the snapshot:
           hostNetwork: true
           initContainers:
             - command:
-                - sysctl
-                - -w
-                - net.ipv4.tcp_migrate_req=1
+                - sh
+                - -c
+                - 'if [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ]; then echo ''sandbox-gateway: node kernel has no net.ipv4.tcp_migrate_req (Linux 5.14 or later required); upgrades would reset queued connections'' >&2; exit 1; fi; sysctl -w net.ipv4.tcp_migrate_req=1'
               image: envoyproxy/envoy:v1.40.2
               imagePullPolicy: IfNotPresent
               name: sysctl
@@ -456,6 +456,7 @@ matches the snapshot:
                 privileged: true
                 readOnlyRootFilesystem: true
                 runAsUser: 0
+              terminationMessagePolicy: FallbackToLogsOnError
             - command:
                 - sh
                 - -c

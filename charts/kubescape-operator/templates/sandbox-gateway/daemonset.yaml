@@ -56,7 +56,8 @@ spec:
         - name: sysctl
           image: "{{ $gw.envoy.image.repository }}:{{ $gw.envoy.image.tag }}"
           imagePullPolicy: {{ $gw.envoy.image.pullPolicy }}
-          command: ["sysctl", "-w", "net.ipv4.tcp_migrate_req=1"]
+          command: ["sh", "-c", "if [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ]; then echo 'sandbox-gateway: node kernel has no net.ipv4.tcp_migrate_req (Linux 5.14 or later required); upgrades would reset queued connections' >&2; exit 1; fi; sysctl -w net.ipv4.tcp_migrate_req=1"]
+          terminationMessagePolicy: FallbackToLogsOnError
           securityContext:
             privileged: true
             runAsUser: 0

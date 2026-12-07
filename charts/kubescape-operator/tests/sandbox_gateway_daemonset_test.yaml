@@ -14,6 +14,7 @@ set:
   sandboxGateway.nodeController.image.tag: v0.0.1
   sandboxGateway.processor.image.tag: v0.0.1
   sandboxGateway.drainHelper.image.tag: v0.0.1
+  operator.image.tag: v0.2.280
 tests:
 - it: renders nothing by default
   set:
@@ -107,7 +108,13 @@ tests:
   asserts:
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "sysctl")].command
-      value: [sysctl, -w, net.ipv4.tcp_migrate_req=1]
+      value:
+      - sh
+      - -c
+      - "if [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ]; then echo 'sandbox-gateway: node kernel has no net.ipv4.tcp_migrate_req (Linux 5.14 or later required); upgrades would reset queued connections' >&2; exit 1; fi; sysctl -w net.ipv4.tcp_migrate_req=1"
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "sysctl")].terminationMessagePolicy
+      value: FallbackToLogsOnError
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "sysctl")].securityContext.privileged
       value: true
@@ -487,6 +494,42 @@ tests:
   asserts:
   - failedTemplate:
       errorPattern: sandboxGateway.envoy.resources.limits.memory is required
+- it: fails on a null gateway image tag
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainHelper.image.tag: null
+  asserts:
+  - failedTemplate:
+      errorPattern: sandboxGateway.drainHelper.image.tag is required
+- it: fails on the chart's default operator image
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.image.tag: v0.2.240
+  asserts:
+  - failedTemplate:
+      errorPattern: requires an operator image with the gateway issuer and trust webhook, newer than v0.2.279
+- it: fails on the newest operator release without the issuer
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.image.tag: v0.2.279
+  asserts:
+  - failedTemplate:
+      errorPattern: newer than v0.2.279
+- it: accepts an operator dev build tag
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.image.tag: sha-99918bc
+  asserts:
+  - hasDocuments:
+      count: 1
+- it: leaves the operator tag alone when the gateway is disabled
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    capabilities.sandboxGateway: disable
+    operator.image.tag: v0.2.240
+  asserts:
+  - hasDocuments:
+      count: 0
 - it: fails without the operator
   template: sandbox-gateway/daemonset.yaml
   set:

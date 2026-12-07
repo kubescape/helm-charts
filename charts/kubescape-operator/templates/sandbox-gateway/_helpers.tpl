@@ -19,6 +19,10 @@ sandbox-gateway-root-ca
 {{- if ne .Values.capabilities.operator "enable" }}
 {{- fail "capabilities.sandboxGateway requires capabilities.operator: enable (the operator serves the trust webhook and signs the node controllers' intermediates)" }}
 {{- end }}
+{{- $opTag := toString .Values.operator.image.tag }}
+{{- if and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $opTag) (semverCompare "<0.2.280" $opTag) }}
+{{- fail (printf "capabilities.sandboxGateway requires an operator image with the gateway issuer and trust webhook, newer than v0.2.279 (got operator.image.tag %s)" $opTag) }}
+{{- end }}
 {{- if ne .Values.capabilities.admissionController "enable" }}
 {{- fail "capabilities.sandboxGateway requires capabilities.admissionController: enable (the operator's admission server serves the sandbox-gateway trust webhook with its certificate)" }}
 {{- end }}
@@ -29,7 +33,7 @@ sandbox-gateway-root-ca
 {{- fail (printf "capabilities.sandboxGateway requires Kubernetes 1.30 or later (the gateway's preStop sleep action), got %s" .Capabilities.KubeVersion.Version) }}
 {{- end }}
 {{- range $name := list "nodeController" "processor" "drainHelper" }}
-{{- if not (toString (get (get $gw $name) "image").tag) }}
+{{- if empty (get (get $gw $name) "image").tag }}
 {{- fail (printf "sandboxGateway.%s.image.tag is required when capabilities.sandboxGateway is enabled" $name) }}
 {{- end }}
 {{- end }}
