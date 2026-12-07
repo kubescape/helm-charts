@@ -1137,8 +1137,14 @@ nodeAgent:
       # 1. Install the drop-in only after the chart release with this key
       #    (and node-agent's self-exemption) is rolled out on every node, and
       #    after the bootstrap pods (CNI, kube-proxy, CoreDNS, CSI node
-      #    plugins, static pod manifests) carry the annotation too (see
-      #    below); otherwise they are refused on the node's next reboot.
+      #    plugins, static pod manifests) and the pods of every plugin in
+      #    additionalRequiredPlugins carry the annotation too (see below;
+      #    exemptionPolicy decides who may set it); otherwise they are
+      #    refused on the node's next reboot, and a required plugin whose pod
+      #    is refused never registers. If the root config already used
+      #    another tolerate_missing_plugins_annotation key, the drop-in
+      #    replaces it: first add <key>/pod: "true" to the pods that carry
+      #    only the old key.
       # 2. Before turning the gate off, turning off sandboxPolicy.enabled,
       #    disabling the node-agent component, unsetting the key, downgrading
       #    node-agent or uninstalling the chart, first remove the drop-in
