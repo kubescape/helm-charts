@@ -25,12 +25,19 @@ metadata:
     {{- include "kubescape-operator.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "app" .Values.nodeAgent.name "tier" .Values.global.namespaceTier) | nindent 4 }}
 data:
   kubescape-start-gate.toml: |
-    # containerd (2.2 or later) NRI default validator for the kubescape NRI
+    # containerd (2.2.0 or later) NRI default validator for the kubescape NRI
     # start gate, rendered by the kubescape-operator chart from
     # nodeAgent.sandboxPolicy.startGate.exemptionAnnotation. Install it on each
     # node (for example as /etc/containerd/conf.d/kubescape-start-gate.toml,
-    # imported by the main config) and restart containerd. It replaces any
-    # other default_validator settings of the same names. No version line:
+    # imported by the main config) and restart containerd. Merged into the
+    # root config: required_plugins is added to the root's list (duplicates
+    # dropped), and enable and tolerate_missing_plugins_annotation override
+    # the root's values. The root config must not disable NRI
+    # ([plugins.'io.containerd.nri.v1.nri'] disable = true); this file cannot
+    # undo that. Install it only after node-agent with this key runs on every
+    # node, and remove it (then restart containerd) before turning the gate
+    # off, changing the key, downgrading or uninstalling node-agent: see the
+    # chart README, "NRI start gate: containerd drop-in". No version line:
     # containerd migrates a versionless drop-in to the root config's version
     # (2 or 3; the table is the same in both), while a drop-in that declares
     # a higher version than the root fails (containerd 2.3) or skips the

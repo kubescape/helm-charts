@@ -1121,7 +1121,7 @@ nodeAgent:
       #   tolerate the plugin's absence; the runtime accepts any
       #   strconv.ParseBool true value, and the chart writes "true";
       # - ConfigMap <nodeAgent.name>-containerd-nri-validator, key
-      #   kubescape-start-gate.toml: the containerd (2.2 or later) drop-in
+      #   kubescape-start-gate.toml: the containerd (2.2.0 or later) drop-in
       #   with enable = true, required_plugins = ["10-kubescape-start-gate"]
       #   and tolerate_missing_plugins_annotation = <key>. This is the "one
       #   value" of node-agent's condition 2, but the chart writes nothing to
@@ -1131,6 +1131,21 @@ nodeAgent:
       #   config's version; a drop-in with a higher version than the root
       #   fails to load on containerd 2.3). See the README, "NRI start gate:
       #   containerd drop-in".
+      # Order matters: on a node with the drop-in but no registered plugin,
+      # containerd refuses every container whose pod lacks the annotation,
+      # node-agent's own pod too if it runs without the self-exemption.
+      # 1. Install the drop-in only after the chart release with this key
+      #    (and node-agent's self-exemption) is rolled out on every node.
+      # 2. Before turning the gate off, unsetting the key, downgrading
+      #    node-agent or uninstalling the chart, first remove the drop-in
+      #    from every node and restart containerd.
+      # 3. Changing the key takes two steps: remove the drop-in and restart
+      #    containerd, change the key and roll out, then install the new
+      #    drop-in. In between, the old and the new keys do not match.
+      # The root containerd config must not disable NRI
+      # ([plugins.'io.containerd.nri.v1.nri'] disable = true): the drop-in
+      # cannot undo that, pods would start ungated, and node-agent would
+      # report the gate Unavailable.
       # With the drop-in installed, containerd refuses to create any
       # container whose pod lacks the annotation while node-agent's plugin is
       # not registered: on a fresh or rebooted node, and while node-agent is
