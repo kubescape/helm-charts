@@ -1,0 +1,223 @@
+suite: node-agent DaemonSet update strategy (maxSurge 0)
+capabilities:
+  apiVersions:
+    - batch/v1
+tests:
+  - it: renders RollingUpdate with maxSurge 0 and maxUnavailable 1 by default
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+    asserts:
+      - isKind:
+          of: DaemonSet
+      - equal:
+          path: spec.updateStrategy
+          value:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: 1
+
+  - it: renders a configured percentage
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: "10%"
+    asserts:
+      - equal:
+          path: spec.updateStrategy
+          value:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: "10%"
+
+  - it: renders a configured integer
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: 3
+    asserts:
+      - equal:
+          path: spec.updateStrategy.rollingUpdate
+          value:
+            maxSurge: 0
+            maxUnavailable: 3
+
+  - it: accepts an explicit maxSurge of 0
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxSurge: 0
+    asserts:
+      - equal:
+          path: spec.updateStrategy.rollingUpdate.maxSurge
+          value: 0
+
+  - it: renders it on every multipleDaemonSets DaemonSet
+    template: node-agent/daemonsets.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.multipleDaemonSets.enabled: true
+      nodeAgent.multipleDaemonSets.configurations:
+        - nodeSelector:
+            kubescape.io/node-group: first
+        - nodeSelector:
+            kubescape.io/node-group: second
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: DaemonSet
+      - equal:
+          path: spec.updateStrategy
+          value:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: 1
+
+  - it: renders it in the autoscaler DaemonSet template
+    template: node-agent/template-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["daemonset-template.yaml"]
+          pattern: "\\nspec:\\n  updateStrategy:\\n    type: RollingUpdate\\n    rollingUpdate:\\n      maxSurge: 0\\n      maxUnavailable: 1\\n  selector:"
+
+  - it: renders no update strategy on the testing Deployment
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.testing.nodeAgentMultiplication.enabled: true
+    asserts:
+      - isKind:
+          of: Deployment
+      - notExists:
+          path: spec.updateStrategy
+
+  - it: renders no update strategy on the multipleDaemonSets testing Deployments
+    template: node-agent/daemonsets.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.testing.nodeAgentMultiplication.enabled: true
+      nodeAgent.multipleDaemonSets.enabled: true
+      nodeAgent.multipleDaemonSets.configurations:
+        - nodeSelector:
+            kubescape.io/node-group: first
+    asserts:
+      - isKind:
+          of: Deployment
+      - notExists:
+          path: spec.updateStrategy
+
+  - it: refuses maxSurge 1
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxSurge: 1
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.updateStrategy.maxSurge must be 0 (node-agent requires one node-agent per node at a time; see docs/features/sandbox-policy.md, \"do not set maxSurge above 0\"), got 1"
+
+  - it: refuses maxSurge 25%
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxSurge: "25%"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.updateStrategy.maxSurge must be 0 (node-agent requires one node-agent per node at a time; see docs/features/sandbox-policy.md, \"do not set maxSurge above 0\"), got 25%"
+
+  - it: refuses type OnDelete
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.type: OnDelete
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.updateStrategy.type is always RollingUpdate (with maxSurge 0), got OnDelete"
+
+  - it: refuses maxUnavailable 0%
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: "0%"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got 0%"
+
+  - it: refuses maxUnavailable -1
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: -1
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got -1"
+
+  - it: refuses maxUnavailable 1.5
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: 1.5
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got 1.5"
+
+  - it: refuses maxUnavailable 101%
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: "101%"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got 101%"
+
+  - it: refuses maxUnavailable abc
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: abc
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got abc"
+
+  - it: refuses maxUnavailable 0
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got 0"
+
+  - it: falls back to maxUnavailable 1 when the value is null
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: null
+    asserts:
+      - equal:
+          path: spec.updateStrategy.rollingUpdate.maxUnavailable
+          value: 1

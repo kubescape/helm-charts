@@ -591,6 +591,32 @@ Parameters:
   - selectorLabels: additional selector labels (for autoscaler mode)
 */}}
 {{- define "node-agent.daemonsetSpec" -}}
+{{- if or .autoscalerMode (not .Values.capabilities.testing.nodeAgentMultiplication.enabled) }}
+{{- $strategy := default dict .Values.nodeAgent.updateStrategy }}
+{{- if and (hasKey $strategy "maxSurge") (not (has (toString $strategy.maxSurge) (list "0" "0%"))) }}
+{{- fail (printf "nodeAgent.updateStrategy.maxSurge must be 0 (node-agent requires one node-agent per node at a time; see docs/features/sandbox-policy.md, \"do not set maxSurge above 0\"), got %v" $strategy.maxSurge) }}
+{{- end }}
+{{- if and (hasKey $strategy "type") (ne (toString $strategy.type) "RollingUpdate") }}
+{{- fail (printf "nodeAgent.updateStrategy.type is always RollingUpdate (with maxSurge 0), got %v" $strategy.type) }}
+{{- end }}
+{{- $maxUnavailable := $strategy.maxUnavailable }}
+{{- if kindIs "invalid" $maxUnavailable }}
+{{- $maxUnavailable = 1 }}
+{{- end }}
+{{- if or (kindIs "int" $maxUnavailable) (kindIs "int64" $maxUnavailable) (kindIs "float64" $maxUnavailable) }}
+{{- if or (lt (float64 $maxUnavailable) 1.0) (ne (float64 $maxUnavailable) (float64 (int64 $maxUnavailable))) }}
+{{- fail (printf "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1%% to 100%%, got %v" $maxUnavailable) }}
+{{- end }}
+{{- $maxUnavailable = int64 $maxUnavailable }}
+{{- else if not (and (kindIs "string" $maxUnavailable) (regexMatch "^([1-9][0-9]?|100)%$" $maxUnavailable)) }}
+{{- fail (printf "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1%% to 100%%, got %v" $maxUnavailable) }}
+{{- end -}}
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: {{ $maxUnavailable | toJson }}
+{{- end }}
 selector:
   matchLabels:
     {{- include "kubescape-operator.selectorLabels" (dict "Chart" .Chart "Release" .Release "Values" .Values "app" .Values.nodeAgent.name) | nindent 4 }}
