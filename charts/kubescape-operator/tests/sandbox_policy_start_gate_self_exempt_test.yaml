@@ -115,6 +115,70 @@ tests:
       - failedTemplate:
           errorMessage: "nodeAgent.podAnnotations must not set tolerate.example.com/container.node-agent: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
 
+  - it: refuses tolerate.example.com/container.node-agent in additionalAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      additionalAnnotations:
+        tolerate.example.com/container.node-agent: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalAnnotations must not set tolerate.example.com/container.node-agent: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com/pod in additionalAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      additionalAnnotations:
+        tolerate.example.com/pod: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalAnnotations must not set tolerate.example.com/pod: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com in additionalAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      additionalAnnotations:
+        tolerate.example.com: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalAnnotations must not set tolerate.example.com: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: keeps unrelated additionalAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      additionalAnnotations:
+        team.example.com/owner: "x"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+      - equal:
+          path: spec.template.metadata.annotations["team.example.com/owner"]
+          value: "x"
+
   - it: keeps other annotations and unrelated keys with the same prefix
     template: node-agent/daemonset.yaml
     set:
