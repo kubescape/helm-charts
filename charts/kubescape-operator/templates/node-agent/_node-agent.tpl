@@ -455,6 +455,9 @@ checksum/cloud-config: {{ .checksums.cloudConfig }}
 {{- if ne .Values.global.proxySecretFile "" }}
 checksum/proxy-config: {{ .checksums.proxySecret }}
 {{- end }}
+{{- if .Values.global.overrideDefaultCaCertificates.enabled }}
+checksum/custom-ca-certificates: {{ .checksums.customCaCertificates }}
+{{- end }}
 {{- if lt (.Capabilities.KubeVersion.Minor | int) 30 }}
 container.apparmor.security.beta.kubernetes.io/{{ .Values.nodeAgent.name }}: unconfined
 {{- end }}
