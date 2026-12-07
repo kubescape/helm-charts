@@ -159,7 +159,7 @@ tests:
       nodeAgent.updateStrategy.maxUnavailable: "0%"
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got 0%"
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1% to 100%, got 0%"
 
   - it: refuses maxUnavailable -1
     template: node-agent/daemonset.yaml
@@ -169,7 +169,7 @@ tests:
       nodeAgent.updateStrategy.maxUnavailable: -1
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got -1"
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1% to 100%, got -1"
 
   - it: refuses maxUnavailable 1.5
     template: node-agent/daemonset.yaml
@@ -179,7 +179,7 @@ tests:
       nodeAgent.updateStrategy.maxUnavailable: 1.5
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got 1.5"
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1% to 100%, got 1.5"
 
   - it: refuses maxUnavailable 101%
     template: node-agent/daemonset.yaml
@@ -189,7 +189,7 @@ tests:
       nodeAgent.updateStrategy.maxUnavailable: "101%"
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got 101%"
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1% to 100%, got 101%"
 
   - it: refuses maxUnavailable abc
     template: node-agent/daemonset.yaml
@@ -199,7 +199,7 @@ tests:
       nodeAgent.updateStrategy.maxUnavailable: abc
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got abc"
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1% to 100%, got abc"
 
   - it: refuses maxUnavailable 0
     template: node-agent/daemonset.yaml
@@ -209,7 +209,28 @@ tests:
       nodeAgent.updateStrategy.maxUnavailable: 0
     asserts:
       - failedTemplate:
-          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1% to 100%, got 0"
+          errorMessage: "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1% to 100%, got 0"
+
+  - it: refuses maxUnavailable above int32 (2147483648)
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: 2147483648
+    asserts:
+      - failedTemplate:
+          errorPattern: "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1% to 100%, got "
+
+  - it: accepts maxUnavailable 2147483647 (int32 max)
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.updateStrategy.maxUnavailable: 2147483647
+    asserts:
+      - equal:
+          path: spec.updateStrategy.rollingUpdate.maxUnavailable
+          value: 2147483647
 
   - it: falls back to maxUnavailable 1 when the value is null
     template: node-agent/daemonset.yaml

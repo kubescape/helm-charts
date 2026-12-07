@@ -604,12 +604,12 @@ Parameters:
 {{- $maxUnavailable = 1 }}
 {{- end }}
 {{- if or (kindIs "int" $maxUnavailable) (kindIs "int64" $maxUnavailable) (kindIs "float64" $maxUnavailable) }}
-{{- if or (lt (float64 $maxUnavailable) 1.0) (ne (float64 $maxUnavailable) (float64 (int64 $maxUnavailable))) }}
-{{- fail (printf "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1%% to 100%%, got %v" $maxUnavailable) }}
+{{- if or (lt (float64 $maxUnavailable) 1.0) (gt (float64 $maxUnavailable) 2147483647.0) (ne (float64 $maxUnavailable) (float64 (int64 $maxUnavailable))) }}
+{{- fail (printf "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1%% to 100%%, got %v" $maxUnavailable) }}
 {{- end }}
 {{- $maxUnavailable = int64 $maxUnavailable }}
 {{- else if not (and (kindIs "string" $maxUnavailable) (regexMatch "^([1-9][0-9]?|100)%$" $maxUnavailable)) }}
-{{- fail (printf "nodeAgent.updateStrategy.maxUnavailable must be a positive integer or a percentage from 1%% to 100%%, got %v" $maxUnavailable) }}
+{{- fail (printf "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1%% to 100%%, got %v" $maxUnavailable) }}
 {{- end -}}
 updateStrategy:
   type: RollingUpdate
