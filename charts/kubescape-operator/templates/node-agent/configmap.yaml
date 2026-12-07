@@ -69,6 +69,13 @@
 {{- fail (printf "configure %s through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.%s" $key $key) }}
 {{- end }}
 {{- end }}
+{{- if include "sandboxGateway.enabled" . }}
+{{- range $key, $_ := (default dict .Values.nodeAgent.config.extra) }}
+{{- if hasPrefix "sandboxPolicyGateway" $key }}
+{{- fail (printf "configure %s through sandboxGateway, not nodeAgent.config.extra.%s (the chart sets it when capabilities.sandboxGateway is enabled)" $key $key) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap
@@ -121,6 +128,21 @@ data:
         {{- end }}
         {{- if $sandboxPolicy.maxOwners }}
         "sandboxPolicyMaxOwners": {{ $sandboxPolicy.maxOwners | int64 }},
+        {{- end }}
+        {{- if include "sandboxGateway.enabled" . }}
+        {{- $gw := .Values.sandboxGateway }}
+        "sandboxPolicyGatewayEnabled": true,
+        "sandboxPolicyGatewayListenPort": {{ $gw.listenerPort | int }},
+        "sandboxPolicyGatewayHealthPort": {{ $gw.healthPort | int }},
+        "sandboxPolicyGatewayTrustNamespace": {{ .Values.ksNamespace | toJson }},
+        "sandboxPolicyGatewayProbeInterval": {{ $gw.gate.probeInterval | toJson }},
+        "sandboxPolicyGatewayProbeTimeout": {{ $gw.gate.probeTimeout | toJson }},
+        "sandboxPolicyGatewayHealthyFor": {{ $gw.gate.healthyFor | toJson }},
+        "sandboxPolicyGatewayCertificateMargin": {{ $gw.gate.certificateMargin | toJson }},
+        "sandboxPolicyGatewayProxyDeniedCIDRs": {{ default list $gw.outboundLimit.deniedCIDRs | toJson }},
+        "sandboxPolicyGatewayProxyNamespace": {{ .Values.ksNamespace | toJson }},
+        "sandboxPolicyGatewayProxyPodSelector": {{ include "sandboxGateway.podSelector" . | toJson }},
+        "sandboxPolicyGatewayProxyAllowedDestinations": {{ default list $gw.outboundLimit.allowedDestinations | toJson }},
         {{- end }}
         {{- end }}
         "applicationProfileServiceEnabled": {{ or $configurations.runtimeObservability (eq .Values.capabilities.relevancy "enable") }},

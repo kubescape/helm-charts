@@ -21,7 +21,7 @@ traffic as before.
 |---|---|---|
 | `kubescape` | `capabilities.configurationScan=enable` | from `operator` on `http` (8080); on `http` when `kubescape.serviceMonitor.enabled` or `configurations.prometheusAnnotations=enable` (Prometheus scrape, from anywhere unless narrowed with `kubescape.networkPolicy.prometheusIngressFrom`, see below) |
 | `kubevuln` | `capabilities.vulnerabilityScan=enable` | from `operator` on `kubevuln.service.targetPort` (8080) |
-| `operator` | `capabilities.operator=enable` | from anywhere on `admission-port` (8443) when `capabilities.admissionController=enable` (narrow with `operator.admissionWebhooks.networkPolicy.ingressFrom`, see below), nothing otherwise |
+| `operator` | `capabilities.operator=enable` | from anywhere on `admission-port` (8443) when `capabilities.admissionController=enable` (narrow with `operator.admissionWebhooks.networkPolicy.ingressFrom`, see below); with `capabilities.sandboxGateway=enable` also on `gateway-issuer` (`sandboxGateway.issuer.port`, 8446), from anywhere since the gateway pods use the host network (narrow to the node CIDRs with `sandboxGateway.issuer.networkPolicy.ingressFrom`); nothing otherwise |
 | `storage` | `storage.enabled` | from anywhere on `storage.serverPort` (8443), the aggregated API called by kube-apiserver |
 | `synchronizer` | a backend is configured (`server`) | from `node-agent` and `operator` on `synchronizer.service.targetPort` (8089), their alert exporters |
 | `prometheus-exporter` | `capabilities.prometheusExporter=enable` | from anywhere on `prometheusExporter.service.targetPort` (8080), unless narrowed with `prometheusExporter.networkPolicy.prometheusIngressFrom` (see below) |
@@ -149,7 +149,7 @@ component may then reach:
 - the HTTPS proxy (`httpsProxyIP`/`httpsProxyPort`) when `global.httpsProxy` is set;
 - what the component needs on top: port 443 for the backend, registries, the Grype database and
   the chart repository (kubescape, kubevuln, operator, synchronizer, auto-updater), the cloud metadata service (kubescape, operator),
-  kubescape, kubevuln and the synchronizer (operator), the synchronizer and the OTLP ports 4317/4318 (node-agent),
+  kubescape, kubevuln and the synchronizer (operator), the synchronizer, the OTLP ports 4317/4318 and, with `capabilities.sandboxGateway`, the gateway health port `sandboxGateway.healthPort` (node-agent),
   grype-offline-db (kubevuln).
 
 When `helm template` or a GitOps tool renders the chart without cluster access, the lookup returns

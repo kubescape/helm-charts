@@ -160,10 +160,7 @@ capabilities:
   # Requires the SandboxPolicy CRDs and a node-agent release that includes the seccomp
   # layer (kubescape/node-agent#1064); older node-agent images ignore the setting.
   sandboxSeccomp: disable
-  # Experimental: sandbox gateway RBAC. Creates the service account, cluster role and
-  # binding (all named sandboxGateway.name) that let the gateway's node controller write
-  # SandboxGatewayNodeStatus, and nothing else. It deploys no workload yet; the gateway
-  # itself ships separately. Requires the SandboxPolicy CRDs (templates/sandbox-policy-crds/).
+  # Experimental: the sandbox gateway DaemonSet, its RBAC, trust webhook and node-agent inputs; see sandboxGateway and docs/features/sandbox-gateway.md.
   sandboxGateway: disable
   # Experimental: let the backend deliver SandboxPolicy objects through the synchronizer.
   # Adds copy sync entries for sandboxpolicies and sandboxpolicyclasses and the matching
@@ -919,10 +916,138 @@ storage:
 
 # +++++++++++++++++++++++++++++ Node-agent ++++++++++++++++++++++++++++++++++++++++++++++++
 
-# Sandbox gateway. Only the name is configurable for now; see capabilities.sandboxGateway.
+# Sandbox gateway; see capabilities.sandboxGateway.
 sandboxGateway:
-  # -- name of the gateway service account, cluster role and binding
+  # Needs Linux 5.14+ nodes (net.ipv4.tcp_migrate_req) and an operator image newer than v0.2.279.
+  # -- name of the gateway DaemonSet, service account, cluster role and binding; also its pods' component label
   name: sandbox-gateway
+
+  # Ports on the node address. The listener port is also node-agent's redirect target and the trust webhook's gatewayPort.
+  listenerPort: 18443
+  healthPort: 18444
+
+  # Longest call kept across an upgrade: Envoy drains this long before it exits.
+  drainSeconds: 30
+  updateStrategy:
+    # A surge rollout: the new pod listens beside the old one before the old one drains.
+    maxSurge: 1
+    maxUnavailable: 0
+
+  # Most names with a cached leaf on one node; a new name past it fails its handshake.
+  nameCap: 5000
+  # Leaf validity; a leaf is renewed at half of it.
+  leafTTL: 1h
+  # A workload's policy this long without a source makes its decisions degraded.
+  staleAfter: 5m
+  # Inference requests in flight per pod and per node; past either, new ones get the provider's overload error. 0: no limit.
+  maxPodRequests: 64
+  maxNodeRequests: 1024
+  # OTLP/HTTP endpoint for the processor's transaction records (e.g. http://otel-collector:4318); empty sends none.
+  otlpEndpoint: ""
+
+  # Capture config the node controller downloads for the processor.
+  captureConfig:
+    # Report receiver base URL, https only. Empty: no download, and the processor records nothing.
+    reportReceiverUrl: ""
+    # How often the capture config is downloaded.
+    interval: 5m
+
+  # The operator's endpoint that signs each node controller's intermediate CA.
+  issuer:
+    port: 8446
+    networkPolicy:
+      # Sources the operator NetworkPolicy admits to the issuer port. Empty admits any: the gateway pods use the host network, so list the node CIDRs to narrow it.
+      ingressFrom: []
+
+  # node-agent's health gate on the gateway (sandboxPolicyGateway* keys).
+  gate:
+    probeInterval: 500ms
+    probeTimeout: 400ms
+    healthyFor: 10s
+    certificateMargin: 5m
+
+  # Outbound limit node-agent puts on the gateway pods (a NetworkPolicy does not apply on the host network).
+  # Loopback, link-local and cloud metadata addresses are denied by default; pod, service, node and public addresses are not.
+  outboundLimit:
+    # Destinations inside the denied ranges the gateway may still reach: "ip:port", "[ipv6]:port", or a CIDR or IP for every port (e.g. NodeLocal DNSCache 169.254.20.10:53).
+    allowedDestinations: []
+    # Extra ranges the gateway pods may not reach (sandboxPolicyGatewayProxyDeniedCIDRs).
+    deniedCIDRs: []
+
+  envoy:
+    image:
+      repository: envoyproxy/envoy
+      tag: v1.40.2
+      pullPolicy: IfNotPresent
+    # The memory limit is required: Envoy's heap limit is set to 80% of it at start.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+
+  nodeController:
+    image:
+      # -- source code: https://github.com/kubescape/sandbox-gateway
+      repository: quay.io/kubescape/sandbox-gateway-node-controller
+      # Required when enabled; no release is published yet.
+      tag: ""
+      pullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+
+  processor:
+    image:
+      # -- source code: https://github.com/kubescape/sandbox-gateway
+      repository: quay.io/kubescape/sandbox-gateway-processor
+      # Required when enabled; no release is published yet.
+      tag: ""
+      pullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+
+  # Helper copied into the Envoy container for readiness and the preStop drain over its admin socket.
+  drainHelper:
+    image:
+      repository: quay.io/kubescape/sandbox-gateway-drainctl
+      # Required when enabled; no release is published yet.
+      tag: ""
+      pullPolicy: IfNotPresent
+
+  # Resources of the sysctl, dirs and drain-helper init containers.
+  initContainers:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        memory: 64Mi
+
+  # Empty nodeSelector, tolerations, affinity and priorityClassName fall back to customScheduling (priorityClassName to kubescape-critical first, like node-agent).
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+  # Trust webhook served by the operator's admission server.
+  trustWebhook:
+    # Bundle ConfigMap in each workload namespace, and its key; the operator's own sandbox-gateway-trust keeps its fixed name.
+    bundleConfigMap: sandbox-gateway-trust
+    bundleKey: ca.crt
+    # Image of the init container that builds the trust bundles; empty: the operator image.
+    initImage: ""
+    # Image of the Chromium NSS init container; empty: none.
+    nssInitImage: ""
 
 nodeAgent:
   # Sandbox policy (node-agent enforcement: exec, and the privilege, network

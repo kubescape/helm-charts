@@ -1,0 +1,329 @@
+{{- include "sandboxGateway.validate" . }}
+{{- if include "sandboxGateway.enabled" . }}
+{{- $gw := .Values.sandboxGateway }}
+{{- $components := fromYaml (include "components" .) }}
+{{- $drain := include "sandboxGateway.drainSeconds" . | int }}
+{{- $capture := $gw.captureConfig.reportReceiverUrl }}
+{{- $labels := dict "Chart" .Chart "Release" .Release "Values" .Values "app" $gw.name "tier" .Values.global.namespaceTier }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $gw.name }}
+  namespace: {{ .Values.ksNamespace }}
+  annotations:
+    {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 4 }}
+  labels:
+    {{- include "kubescape-operator.labels" $labels | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "kubescape-operator.selectorLabels" $labels | nindent 6 }}
+  # The new pod listens beside the old one (SO_REUSEPORT) before the old one drains.
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ $gw.updateStrategy.maxSurge }}
+      maxUnavailable: {{ $gw.updateStrategy.maxUnavailable }}
+  template:
+    metadata:
+      annotations:
+        {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 8 }}
+        checksum/envoy-config: {{ print (.Files.Get "assets/sandbox-gateway-envoy.yaml") (.Files.Get "assets/sandbox-gateway-run-envoy.sh") | sha256sum }}
+      labels:
+        {{- include "kubescape-operator.labels" $labels | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $gw.name }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: {{ add $drain 15 }}
+      {{- if $gw.priorityClassName }}
+      priorityClassName: {{ $gw.priorityClassName }}
+      {{- else if .Values.configurations.priorityClass.enabled }}
+      priorityClassName: kubescape-critical
+      {{- else if .Values.customScheduling.priorityClassName }}
+      priorityClassName: {{ .Values.customScheduling.priorityClassName }}
+      {{- end }}
+      {{- if .Values.imagePullSecrets }}
+      {{- include "kubescape-operator.imagePullSecrets" . | nindent 6 }}
+      {{- end }}
+      # Envoy's group: the node controller and the processor hand their sockets to it.
+      securityContext:
+        supplementalGroups: [101]
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Node-wide (pod sysctls are refused on the host network): queued connections move to the new Envoy.
+        - name: sysctl
+          image: "{{ $gw.envoy.image.repository }}:{{ $gw.envoy.image.tag }}"
+          imagePullPolicy: {{ $gw.envoy.image.pullPolicy }}
+          command: ["sh", "-c", "if [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ]; then echo 'sandbox-gateway: node kernel has no net.ipv4.tcp_migrate_req (Linux 5.14 or later required); upgrades would reset queued connections' >&2; exit 1; fi; sysctl -w net.ipv4.tcp_migrate_req=1"]
+          terminationMessagePolicy: FallbackToLogsOnError
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            readOnlyRootFilesystem: true
+          resources:
+            {{- toYaml $gw.initContainers.resources | nindent 12 }}
+        # Socket directory shared by both generations: owner 65532, group 101; admin socket directory: Envoy's.
+        - name: dirs
+          image: "{{ $gw.envoy.image.repository }}:{{ $gw.envoy.image.tag }}"
+          imagePullPolicy: {{ $gw.envoy.image.pullPolicy }}
+          command: ["sh", "-c", "chown 65532:101 /run/kubescape-sandbox && chmod 0750 /run/kubescape-sandbox && chown 101:101 /run/sandbox-gateway && chmod 0750 /run/sandbox-gateway"]
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "FOWNER"]
+          resources:
+            {{- toYaml $gw.initContainers.resources | nindent 12 }}
+          volumeMounts:
+            - name: run
+              mountPath: /run/kubescape-sandbox
+            - name: admin
+              mountPath: /run/sandbox-gateway
+        - name: drain-helper
+          image: "{{ $gw.drainHelper.image.repository }}:{{ $gw.drainHelper.image.tag }}"
+          imagePullPolicy: {{ $gw.drainHelper.image.pullPolicy }}
+          command: ["drainctl", "install", "-to", "/sandbox-gateway-bin/drainctl"]
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $gw.initContainers.resources | nindent 12 }}
+          volumeMounts:
+            - name: bin
+              mountPath: /sandbox-gateway-bin
+      # No ports or hostPort on any container: the surge pod must schedule beside the old one.
+      containers:
+        - name: envoy
+          image: "{{ $gw.envoy.image.repository }}:{{ $gw.envoy.image.tag }}"
+          imagePullPolicy: {{ $gw.envoy.image.pullPolicy }}
+          # Sets the heap limit from the memory limit, writes the bootstrap to /run/sandbox-gateway and execs Envoy.
+          command: ["sh", "/etc/envoy/run-envoy.sh"]
+          # Hot restart binds an abstract socket per base id, which two generations share on the host network.
+          args:
+            - --service-node
+            - $(NODE_NAME)
+            - --disable-hot-restart
+            - --drain-time-s
+            - {{ $drain | quote }}
+            - --drain-strategy
+            - immediate
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # This pod's own Envoy over its admin socket: an HTTP probe of the node port may reach the other generation.
+          readinessProbe:
+            exec:
+              command: ["/sandbox-gateway-bin/drainctl", "ready"]
+            periodSeconds: 2
+            timeoutSeconds: 1
+          lifecycle:
+            # Stop accepting now, then serve the open streams for the drain time.
+            preStop:
+              exec:
+                command: ["/sandbox-gateway-bin/drainctl", "drain", "-wait", "{{ $drain }}s"]
+          resources:
+            {{- toYaml $gw.envoy.resources | nindent 12 }}
+          volumeMounts:
+            - name: run
+              mountPath: /run/kubescape-sandbox
+            - name: admin
+              mountPath: /run/sandbox-gateway
+            - name: envoy-config
+              mountPath: /etc/envoy
+              readOnly: true
+            - name: bin
+              mountPath: /sandbox-gateway-bin
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+        - name: node-controller
+          image: "{{ $gw.nodeController.image.repository }}:{{ $gw.nodeController.image.tag }}"
+          imagePullPolicy: {{ $gw.nodeController.image.pullPolicy }}
+          args:
+            - --issuer-url={{ include "sandboxGateway.issuerURL" . }}
+            - --issuer-token=/var/run/secrets/sandbox-gateway/token
+            - --trust-bundle=/etc/sandbox-gateway/trust/ca.crt
+            - --rotation-file=/etc/sandbox-gateway/trust/rotation.json
+            - --name-cap={{ $gw.nameCap }}
+            - --leaf-ttl={{ $gw.leafTTL }}
+            - --listener-port={{ $gw.listenerPort }}
+            - --health-port={{ $gw.healthPort }}
+            {{- if $capture }}
+            - --report-receiver-url={{ $capture }}
+            - --capture-config-interval={{ $gw.captureConfig.interval }}
+            - --cloud-config=/etc/config/clusterData.json
+            - --credentials-dir=/etc/credentials
+            - --capture-config-file=/run/sandbox-gateway-capture/config.json
+            {{- end }}
+            - --debug-addr=
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: SANDBOX_GATEWAY_SOCKET_GID
+              value: "101"
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          lifecycle:
+            # Stay up while Envoy drains.
+            preStop:
+              sleep:
+                seconds: {{ add $drain 3 }}
+          resources:
+            {{- toYaml $gw.nodeController.resources | nindent 12 }}
+          volumeMounts:
+            - name: run
+              mountPath: /run/kubescape-sandbox
+            - name: admin
+              mountPath: /run/sandbox-gateway
+            - name: issuer-token
+              mountPath: /var/run/secrets/sandbox-gateway
+              readOnly: true
+            # The whole ConfigMap, not a subPath: the kubelet does not update subPath mounts.
+            - name: trust
+              mountPath: /etc/sandbox-gateway/trust
+              readOnly: true
+            {{- if $capture }}
+            - name: capture
+              mountPath: /run/sandbox-gateway-capture
+            - name: cloud-config
+              mountPath: /etc/config
+              readOnly: true
+            - name: cloud-secret
+              mountPath: /etc/credentials
+              readOnly: true
+            {{- end }}
+        - name: processor
+          image: "{{ $gw.processor.image.repository }}:{{ $gw.processor.image.tag }}"
+          imagePullPolicy: {{ $gw.processor.image.pullPolicy }}
+          args:
+            - --stale-after={{ $gw.staleAfter }}
+            - --max-pod-requests={{ $gw.maxPodRequests | int }}
+            - --max-node-requests={{ $gw.maxNodeRequests | int }}
+            - --otlp-endpoint={{ $gw.otlpEndpoint }}
+            {{- if $capture }}
+            - --capture-config=/run/sandbox-gateway-capture/config.json
+            {{- end }}
+            - --debug-addr=
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: SANDBOX_GATEWAY_SOCKET_GID
+              value: "101"
+            # The tenant on each exported record.
+            - name: ACCOUNT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $components.cloudSecret.name }}
+                  key: account
+                  optional: true
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["BPF"]
+          lifecycle:
+            # Stay up while Envoy drains.
+            preStop:
+              sleep:
+                seconds: {{ add $drain 3 }}
+          resources:
+            {{- toYaml $gw.processor.resources | nindent 12 }}
+          volumeMounts:
+            - name: run
+              mountPath: /run/kubescape-sandbox
+            - name: bpf
+              mountPath: /sys/fs/bpf
+              readOnly: true
+            {{- if $capture }}
+            - name: capture
+              mountPath: /run/sandbox-gateway-capture
+              readOnly: true
+            {{- end }}
+      {{- with (default .Values.customScheduling.nodeSelector $gw.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.customScheduling.affinity $gw.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.customScheduling.tolerations $gw.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: run
+          hostPath:
+            path: /run/kubescape-sandbox
+            type: DirectoryOrCreate
+        - name: bpf
+          hostPath:
+            path: /sys/fs/bpf
+            type: Directory
+        # Envoy's admin socket and rendered bootstrap: private to this pod, never in the shared directory.
+        - name: admin
+          emptyDir: {}
+        - name: bin
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: envoy-config
+          configMap:
+            name: {{ $gw.name }}-envoy
+        # Bound to this pod; the operator checks the pod and its node before it signs.
+        - name: issuer-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: sandbox-gateway.kubescape.io
+                  expirationSeconds: 3600
+                  path: token
+        # Written by the operator; optional so the pod starts before the first root exists.
+        - name: trust
+          configMap:
+            name: {{ include "sandboxGateway.trustConfigMap" . }}
+            optional: true
+        {{- if $capture }}
+        - name: capture
+          emptyDir: {}
+        - name: cloud-config
+          configMap:
+            name: {{ .Values.global.cloudConfig }}
+            items:
+              - key: clusterData
+                path: clusterData.json
+        - name: cloud-secret
+          secret:
+            secretName: {{ $components.cloudSecret.name }}
+        {{- end }}
+{{- end }}

@@ -1,6 +1,5 @@
 {{- if eq .Values.capabilities.sandboxGateway "enable" }}
-# The only role that may write SandboxGatewayNodeStatus. Other roles in this
-# chart never name the resource.
+# The gateway pods' role, and the only role that may write SandboxGatewayNodeStatus.
 kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
@@ -16,4 +15,16 @@ rules:
 - apiGroups: ["kubescape.io"]
   resources: ["sandboxgatewaynodestatuses/status"]
   verbs: ["update"]
+# Policy informers of the processor and of the node controller's node view.
+- apiGroups: ["kubescape.io"]
+  resources: ["sandboxpolicies", "clustersandboxpolicies"]
+  verbs: ["get", "list", "watch"]
+# Node view: the pods on this node (field selector) and their namespaces' labels.
+- apiGroups: [""]
+  resources: ["pods", "namespaces"]
+  verbs: ["list", "watch"]
+# Owner reference of the node's status object.
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get"]
 {{- end }}

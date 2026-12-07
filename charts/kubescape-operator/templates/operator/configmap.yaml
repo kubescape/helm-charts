@@ -84,6 +84,22 @@ data:
         }
       },
       {{- end }}
+      {{- if eq .Values.capabilities.sandboxGateway "enable" }}
+      {{- $tw := .Values.sandboxGateway.trustWebhook }}
+      "sandboxGateway": {
+        "issuerPort": {{ .Values.sandboxGateway.issuer.port | int }},
+        "serviceAccount": {{ .Values.sandboxGateway.name | toJson }},
+        "daemonSet": {{ .Values.sandboxGateway.name | toJson }},
+        "serviceName": {{ .Values.operator.name | toJson }},
+        "trustWebhook": {
+          "bundleConfigMap": {{ $tw.bundleConfigMap | toJson }},
+          "bundleKey": {{ $tw.bundleKey | toJson }},
+          "initImage": {{ default (printf "%s:%s" .Values.operator.image.repository (toString .Values.operator.image.tag)) $tw.initImage | toJson }},
+          "nssInitImage": {{ default "" $tw.nssInitImage | toJson }},
+          "gatewayPort": {{ .Values.sandboxGateway.listenerPort | int }}
+        }
+      },
+      {{- end }}
       "nodeAgentAutoscaler": {
         "enabled": {{ .Values.nodeAgent.autoscaler.enabled }},
         "nodeGroupLabel": "{{ .Values.nodeAgent.autoscaler.nodeGroupLabel }}",
