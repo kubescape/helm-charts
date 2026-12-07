@@ -28,6 +28,21 @@
 {{- end }}
 {{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
 {{- $fileWrites := default dict $sandboxPolicy.fileWriteActivity }}
+{{- $startGate := default dict $sandboxPolicy.startGate }}
+{{- if not (or (kindIs "invalid" $startGate.enabled) (kindIs "bool" $startGate.enabled)) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.enabled must be true or false" }}
+{{- end }}
+{{- if and $startGate.enabled (not $sandboxPolicy.enabled) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.enabled requires nodeAgent.sandboxPolicy.enabled" }}
+{{- end }}
+{{- $exemption := $startGate.exemptionAnnotation }}
+{{- if not (or (kindIs "invalid" $exemption) (kindIs "string" $exemption)) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must be a string (empty: no pod is exempt)" }}
+{{- else if ne (trim (toString (default "" $exemption))) (toString (default "" $exemption)) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation must not have surrounding whitespace, got %q" $exemption) }}
+{{- else if and $exemption (not $startGate.enabled) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation requires nodeAgent.sandboxPolicy.startGate.enabled (node-agent reads it only with the gate on)" }}
+{{- end }}
 {{- if $sandboxPolicy.enabled }}
 {{- $image := toString (default "" $sandboxPolicy.image) }}
 {{- if or (not (trim $image)) (ne (trim $image) $image) }}
@@ -64,7 +79,7 @@
 {{- fail (printf "nodeAgent.sandboxPolicy.fileWriteActivity.%s must be a positive integer" $name) }}
 {{- end }}
 {{- end }}
-{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" "sandboxPolicyFileWriteActivity" }}
+{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" "sandboxPolicyFileWriteActivity" "sandboxPolicyStartGateEnabled" "sandboxPolicyStartGateExemptionAnnotation" }}
 {{- if hasKey (default dict $.Values.nodeAgent.config.extra) $key }}
 {{- fail (printf "configure %s through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.%s" $key $key) }}
 {{- end }}
@@ -112,6 +127,10 @@ data:
         "sandboxPolicyNetworkImage": {{ default "" $sandboxPolicy.networkImage | toJson }},
         "sandboxPolicyFileImage": {{ default "" $sandboxPolicy.fileImage | toJson }},
         "sandboxPolicyRuntimeHelperExemption": {{ default false $sandboxPolicy.runtimeHelperExemption }},
+        {{- if $startGate.enabled }}
+        "sandboxPolicyStartGateEnabled": true,
+        "sandboxPolicyStartGateExemptionAnnotation": {{ default "" $startGate.exemptionAnnotation | toJson }},
+        {{- end }}
         "sandboxPolicyContainerdSocket": {{ $sandboxPolicy.containerdSocket | toJson }},
         "sandboxPolicyControlRoot": {{ $sandboxPolicy.controlRoot | toJson }},
         {{- if $fileWrites }}
