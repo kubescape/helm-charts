@@ -411,3 +411,46 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins is set, but it is rendered only into the containerd drop-in: set nodeAgent.sandboxPolicy.enabled, startGate.enabled and startGate.exemptionAnnotation too, or leave it empty"
+
+  - it: refuses 5-foo as a mistyped plugin index
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["5-foo"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "5-foo" looks like <idx>-<name> with a mistyped index: NRI plugin indexes are exactly two digits (for example 05-name)'
+
+  - it: refuses 123-foo as a mistyped plugin index
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["123-foo"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "123-foo" looks like <idx>-<name> with a mistyped index: NRI plugin indexes are exactly two digits (for example 05-name)'
+
+  - it: accepts a two-digit index and a name starting with a digit
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["05-foo", "9p.helper"]
+    asserts:
+      - matchRegex:
+          path: data["kubescape-start-gate.toml"]
+          pattern: '\n  required_plugins = \["10-kubescape-start-gate","05-foo","9p.helper"\]\n'

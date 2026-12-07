@@ -1170,9 +1170,14 @@ nodeAgent:
       # list here every other NRI plugin the nodes already require, or that
       # requirement is dropped. Each entry is "<idx>-<name>" (two-digit idx)
       # or "<name>": lowercase letters, digits, '.', '_' and '-', starting
-      # with a letter or digit. No duplicates, and not kubescape-start-gate
-      # (always required). Needs exemptionAnnotation; the render fails
-      # otherwise.
+      # with a letter or digit, and a leading number must be exactly two
+      # digits. No duplicates, and not kubescape-start-gate (always
+      # required). Needs exemptionAnnotation; the render fails otherwise.
+      # Each plugin listed here brings the same lockout and ordering hazard
+      # as the gate: while it is not registered on a node, containerd
+      # refuses every container whose pod lacks the exemption annotation.
+      # The exemption annotation tolerates ALL required plugins, not only the
+      # gate (containerd returns before checking the list).
       additionalRequiredPlugins: []
       # Admission restriction on the exemption annotation (condition 1),
       # rendered only when exemptionAnnotation is set: a

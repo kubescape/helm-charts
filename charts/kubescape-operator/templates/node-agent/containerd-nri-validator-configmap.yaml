@@ -34,6 +34,9 @@ TOML array cannot break.
 {{- if not (and (kindIs "string" .) (regexMatch "^([0-9]{2}-)?[a-z0-9][a-z0-9._-]*$" .)) }}
 {{- fail (printf "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: %q is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, '.', '_' and '-', starting with a letter or digit)" (toString .)) }}
 {{- end }}
+{{- if and (regexMatch "^[0-9]+-" .) (not (regexMatch "^[0-9]{2}-" .)) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: %q looks like <idx>-<name> with a mistyped index: NRI plugin indexes are exactly two digits (for example 05-name)" .) }}
+{{- end }}
 {{- if regexMatch "^([0-9]{2}-)?kubescape-start-gate$" . }}
 {{- fail (printf "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must not list %q: the drop-in always requires 10-kubescape-start-gate" .) }}
 {{- end }}
@@ -63,7 +66,9 @@ data:
     # REPLACES any required_plugins list in the root config or in a drop-in
     # imported earlier (it is not merged), so list any other required NRI
     # plugin here too (chart value
-    # nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins), and a drop-in imported later that sets it replaces
+    # nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins; each one
+    # locks out unannotated pods while it is down, like the gate, and the
+    # annotation tolerates every required plugin, not only the gate), and a drop-in imported later that sets it replaces
     # this list. The root config must not disable NRI
     # ([plugins.'io.containerd.nri.v1.nri'] disable = true); this file cannot
     # undo that. Install it only after node-agent with this key runs on every
