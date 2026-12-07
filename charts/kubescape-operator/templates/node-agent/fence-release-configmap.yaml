@@ -1,0 +1,17 @@
+{{- $components := fromYaml (include "components" .) }}
+{{- if and $components.nodeAgent.enabled (include "fenceRetirement.enabled" .) }}
+{{- $i := fromYaml (include "fenceRetirement.interface" .) }}
+{{- $n := fromYaml (include "fenceRetirement.names" .) }}
+{{- /* Dedicated revision ConfigMap. No checksum/* annotation may include this template: a helm upgrade must change the revision without rolling node-agent. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n.configMap }}
+  namespace: {{ .Values.ksNamespace }}
+  annotations:
+    {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 4 }}
+  labels:
+    {{- include "kubescape-operator.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "app" .Values.nodeAgent.name "tier" .Values.global.namespaceTier) | nindent 4 }}
+data:
+  {{ $i.revisionKey }}: {{ .Release.Revision | quote }}
+{{- end }}

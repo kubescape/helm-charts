@@ -1,0 +1,105 @@
+suite: Sandbox policy node-agent capabilities
+tests:
+  - it: preserves default node-agent capabilities
+    template: node-agent/daemonset.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.nodeSbomGeneration: enable
+      nodeAgent.sbomScanner.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
+          value:
+            - SYS_ADMIN
+            - SYS_PTRACE
+            - NET_ADMIN
+            - SYSLOG
+            - SYS_RESOURCE
+            - IPC_LOCK
+            - NET_RAW
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].securityContext.capabilities
+          value:
+            drop: ["ALL"]
+
+  - it: preserves capabilities when sandbox policy is explicitly disabled
+    template: node-agent/daemonset.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.nodeSbomGeneration: enable
+      nodeAgent.sbomScanner.enabled: true
+      nodeAgent.sandboxPolicy.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
+          value:
+            - SYS_ADMIN
+            - SYS_PTRACE
+            - NET_ADMIN
+            - SYSLOG
+            - SYS_RESOURCE
+            - IPC_LOCK
+            - NET_RAW
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].securityContext.capabilities
+          value:
+            drop: ["ALL"]
+
+  - it: adds no DAC_READ_SEARCH without the fence option
+    template: node-agent/daemonset.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
+          content: DAC_READ_SEARCH
+
+  - it: adds only DAC_READ_SEARCH with fenceRetirement
+    template: node-agent/daemonset.yaml
+    release:
+      name: kubescape
+      namespace: kubescape
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.nodeSbomGeneration: enable
+      nodeAgent.sbomScanner.enabled: true
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true
+      nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: f3-test-enrollment
+      nodeAgent.image.tag: v0.3.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
+          value:
+            - SYS_ADMIN
+            - SYS_PTRACE
+            - NET_ADMIN
+            - SYSLOG
+            - SYS_RESOURCE
+            - IPC_LOCK
+            - NET_RAW
+            - DAC_READ_SEARCH
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].securityContext.capabilities
+          value:
+            drop: ["ALL"]

@@ -1,0 +1,23 @@
+suite: prometheus-exporter port tests
+templates:
+  - prometheus-exporter/deployment.yaml
+tests:
+  - it: probes the prometheus-exporter container port, not the Service port
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.service.port: 9090
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 8080
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.tcpSocket.port
+          value: 8080
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.tcpSocket.port
+          value: 8080

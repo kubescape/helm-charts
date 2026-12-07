@@ -1,0 +1,101 @@
+suite: prometheus-exporter metrics scrape ingress restriction
+templates:
+  - prometheus-exporter/networkpolicy.yaml
+tests:
+  # 1. Default: the metrics port stays open to every source.
+  - it: leaves the metrics scrape unrestricted by default
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+      - lengthEqual:
+          path: spec.ingress
+          count: 1
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8080
+      - notExists:
+          path: spec.ingress[0].from
+
+  # 2. Namespace selector narrows the rule.
+  - it: restricts the metrics ingress to a namespace selector
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+    asserts:
+      - lengthEqual:
+          path: spec.ingress[0].from
+          count: 1
+      - equal:
+          path: spec.ingress[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: monitoring
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8080
+
+  # 3. The rule follows a custom target port.
+  - it: restricts the custom target port
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.service.targetPort: 9090
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: 10.0.0.0/24
+    asserts:
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: 9090
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: 10.0.0.0/24
+
+  # 4. CIDR validation, same rules as the kubescape scrape rule.
+  - it: accepts a valid IPv6 CIDR
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "fd00::/64"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "fd00::/64"
+
+  - it: rejects an invalid CIDR
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: 10.0.0.256/24
+    asserts:
+      - failedTemplate:
+          errorPattern: "prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr"
+
+  # 5. NetworkPolicy disabled: no policy document at all.
+  - it: renders no policy when network policies are disabled
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      global.networkPolicy.enabled: false
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+    asserts:
+      - hasDocuments:
+          count: 0

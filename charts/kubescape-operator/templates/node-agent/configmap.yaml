@@ -27,6 +27,7 @@
 {{- fail "configure hostSensorExcludedSensors through nodeAgent.config.hostSensor.excludedSensors, not nodeAgent.config.extra.hostSensorExcludedSensors" }}
 {{- end }}
 {{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+{{- $fileWrites := default dict $sandboxPolicy.fileWriteActivity }}
 {{- if $sandboxPolicy.enabled }}
 {{- $image := toString (default "" $sandboxPolicy.image) }}
 {{- if or (not (trim $image)) (ne (trim $image) $image) }}
@@ -55,7 +56,15 @@
 {{- else if or (lt (float64 $maxOwners) 0.0) (ne (float64 $maxOwners) (float64 (int64 $maxOwners))) }}
 {{- fail "nodeAgent.sandboxPolicy.maxOwners must be a non-negative integer (0 keeps node-agent's default)" }}
 {{- end }}
-{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" }}
+{{- range $name := list "maxPathsPerContainerHour" "maxFilesPerDirectory" "maxContainersPerHour" }}
+{{- $v := get $fileWrites $name }}
+{{- if not (or (kindIs "invalid" $v) (kindIs "int" $v) (kindIs "int64" $v) (kindIs "float64" $v)) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.fileWriteActivity.%s must be a positive integer" $name) }}
+{{- else if and (not (kindIs "invalid" $v)) (or (lt (float64 $v) 1.0) (ne (float64 $v) (float64 (int64 $v)))) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.fileWriteActivity.%s must be a positive integer" $name) }}
+{{- end }}
+{{- end }}
+{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" "sandboxPolicyFileWriteActivity" }}
 {{- if hasKey (default dict $.Values.nodeAgent.config.extra) $key }}
 {{- fail (printf "configure %s through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.%s" $key $key) }}
 {{- end }}
@@ -98,6 +107,18 @@ data:
         "sandboxPolicyRuntimeHelperExemption": {{ default false $sandboxPolicy.runtimeHelperExemption }},
         "sandboxPolicyContainerdSocket": {{ $sandboxPolicy.containerdSocket | toJson }},
         "sandboxPolicyControlRoot": {{ $sandboxPolicy.controlRoot | toJson }},
+        {{- if $fileWrites }}
+        "sandboxPolicyFileWriteActivity": {
+          {{- $first := true }}
+          {{- range $name := list "maxPathsPerContainerHour" "maxFilesPerDirectory" "maxContainersPerHour" }}
+          {{- if hasKey $fileWrites $name }}
+          {{- if not $first }},{{ end }}
+          {{ $name | toJson }}: {{ get $fileWrites $name | int64 }}
+          {{- $first = false }}
+          {{- end }}
+          {{- end }}
+        },
+        {{- end }}
         {{- if $sandboxPolicy.maxOwners }}
         "sandboxPolicyMaxOwners": {{ $sandboxPolicy.maxOwners | int64 }},
         {{- end }}

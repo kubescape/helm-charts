@@ -107,7 +107,9 @@ Parameters:
   value: "true"
 {{- end }}
 - name: AGENT_VERSION
-  value: "{{ .Values.nodeAgent.image.tag }}"
+  value: "{{ .Values.nodeAgent.image.tag | toString | splitList "@" | first }}"
+{{- include "fenceSelector.env" . }}
+{{- include "fenceRetirement.agentEnv" . }}
 {{- if .Values.server }}
 - name: API_URL
   value: "https://{{ .Values.server }}"
@@ -117,8 +119,8 @@ Parameters:
 - {{ toYaml . | nindent 2 | trim }}
 {{- else }}
 - name: {{ .name }}
-{{- if .value }}
-  value: "{{ .value }}"
+{{- if not (kindIs "invalid" .value) }}
+  value: {{ include "kubescape-operator.envValue" .value }}
 {{- end }}
 {{- if .valueFrom }}
   valueFrom:
@@ -157,6 +159,8 @@ Parameters:
 {{ list $mount | toYaml | trim }}
 {{- end }}
 {{- end }}
+{{- include "fenceSelector.volumeMounts" . }}
+{{- include "fenceRetirement.agentVolumeMounts" . }}
 {{- if .components.sbomScanner.enabled }}
 - name: sbom-comm
   mountPath: /sbom-comm
@@ -229,7 +233,7 @@ Parameters:
   resources:
     {{- include "node-agent.resources" (dict "autoscalerMode" .autoscalerMode "resources" .resources) | nindent 4 }}
   env:
-    {{- include "node-agent.env" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
+    {{- include "node-agent.env" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
   securityContext:
     runAsUser: 0
     privileged: {{ .Values.nodeAgent.privileged }}
@@ -242,6 +246,10 @@ Parameters:
         - SYS_RESOURCE
         - IPC_LOCK
         - NET_RAW
+        {{- /* Only the fence GC (open_by_handle_at) needs it, and only a fence build runs it. */}}
+        {{- if or (include "fenceRetirement.enabled" .) (index (fromYaml (include "fenceSelector.config" .)) "enabled") }}
+        - DAC_READ_SEARCH
+        {{- end }}
     seLinuxOptions:
       {{- if .autoscalerMode }}
       type: "{{`{{ .SELinuxType }}`}}"
@@ -249,7 +257,7 @@ Parameters:
       type: {{ .Values.nodeAgent.seLinuxType }}
       {{- end }}
   volumeMounts:
-    {{- include "node-agent.volumeMounts" (dict "Values" .Values "components" .components) | nindent 4 }}
+    {{- include "node-agent.volumeMounts" (dict "Values" .Values "Release" .Release "components" .components) | nindent 4 }}
 {{- end -}}
 
 {{/*
@@ -382,6 +390,8 @@ Parameters:
     - key: namespaceFilters.json
       path: namespaceFilters.json
 {{- end }}
+{{- include "fenceSelector.volumes" . }}
+{{- include "fenceRetirement.agentVolumes" . }}
 {{- if .Values.nodeAgent.volumes }}
 {{ toYaml .Values.nodeAgent.volumes | trim }}
 {{- end }}
@@ -523,12 +533,12 @@ initContainers:
 {{ $initContainers | nindent 0 }}
 {{- end }}
 volumes:
-{{ include "node-agent.volumes" (dict "Values" .Values "components" .components) | trim | nindent 0 }}
+{{ include "node-agent.volumes" (dict "Values" .Values "Release" .Release "components" .components) | trim | nindent 0 }}
 containers:
 {{- if .includeSbomScanner }}
 {{ include "node-agent.sbomScannerContainer" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list) | trim | nindent 0 }}
 {{- end }}
-{{ include "node-agent.container" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
+{{ include "node-agent.container" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
 nodeSelector:
 {{- if .autoscalerMode }}
   kubernetes.io/os: linux
