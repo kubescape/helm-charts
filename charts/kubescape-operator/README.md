@@ -179,6 +179,99 @@ fields are pruned or rejected.
 The CRDs under `templates/` (the node-agent sensing CRDs, `seccompprofiles`, and
 SandboxPolicy CRDs) are managed by Helm and do upgrade with the release.
 
+### Changing the fence object (exec restart fence)
+
+The [exec restart fence runbook](../../docs/features/exec-restart-fence.md)
+puts install, checks, upgrade, uninstall, break-glass and bringing a node
+back in order.
+
+The fence protects Strict pods that node-agent has already bound to their
+policy. It does not cover a new pod before that binding. An exec in roughly
+the pod's first second is not checked, and every exec after that is denied,
+allowed ones included, until the policy is bound (`BindingPending`). See "What
+the fence does not cover" in section 3 of the runbook.
+
+This applies only with `nodeAgent.sandboxPolicy.fenceRetirement.enabled`, that
+is when the chart turns node-agent's exec restart fence on (every image from
+v0.3.395 carries it for amd64 and arm64, dormant otherwise). Each node's fence graph
+is created once per boot from the fence object (a BPF ELF) embedded in the
+node-agent image, and a node-agent whose embedded object differs cannot adopt a
+graph created by another object (IG refuses it, `unadoptable-graph`) or replace
+an armed one. There is no side-by-side migration. So when an upgrade changes the
+fence object, from the moment the old node-agent stops on a node (the
+DaemonSet's rolling update), that node's fence stays armed with no owner: every
+exec in a Strict pod there is denied (EPERM), a restarted container of such a
+pod cannot exec its entrypoint and crash-loops, and exec policies report Ready False `ExecFenceOrphaned`, until
+the node reboots or is replaced. A new image does not always change the object;
+an image change with the same object needs nothing.
+
+The chart guards this. `fenceObjectSHA256` (required) is a map from node
+architecture (`amd64`, `arm64`; each key optional, at least one) to that
+architecture's object digest; each entry is stored in the ConfigMap
+`<release>-fence-release` (`fenceObjectSHA256.<arch>`). An upgrade that changes
+an architecture's digest (or the first upgrade of a release whose ConfigMap has
+none stored for it) fails to render unless
+`nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.<arch>` is set to
+the new digest. An acknowledgement of an earlier change therefore never approves
+a later one, and acknowledging one architecture never approves another. The
+node roll below then covers only that architecture's nodes. Removing a stored
+architecture's entry is guarded too: it renders only when
+`acknowledgeNodeCycling.<arch>` names the removed digest: node-agent on those
+nodes keeps its fence but reports `Degraded` `ExecFenceObjectMismatch`, and the
+chart no longer guards a change of that architecture's fence object, so a later
+unguarded change would deny Strict exec there until those nodes reboot. Set an entry for each
+architecture your nodes run.
+
+Limits of the guard:
+
+- The chart cannot read the digest from the image: `fenceObjectSHA256` is a
+  declaration. A wrong value defeats the guard, but node-agent compares its own
+  architecture's entry with the object it embeds at start and reports Degraded `ExecFenceObjectMismatch`,
+  which also covers Argo CD and `helm rollback`.
+- It reads the live ConfigMap with Helm's `lookup`, which returns nothing under
+  `helm template`, `helm install`/`upgrade --dry-run` (client side) and tools
+  that render with `helm template`, such as Argo CD. There the guard always
+  passes. `helm upgrade --dry-run=server` runs it.
+- `helm rollback` re-applies a stored manifest without rendering, so it is not
+  guarded: a rollback across an object change needs the same node roll.
+- It only knows the digest stored by a release that had
+  `fenceRetirement.enabled`. Turning it on for a cluster whose nodes still
+  hold a graph from an earlier fence build is not checked against that
+  build's object.
+
+To find a digest: it is the `sha256sum` of
+`gadgets/enforce_exec/restartfence/bpf/fence_<arch>.elf` in the inspektor-gadget
+module version that the node-agent image's `go.mod` pins (the
+`kubescape/inspektor-gadget` replace), and the `objectSHA256` that node-agent
+logs with its provisioning outcome and writes into this boot's record
+`/run/kubescape/fence-enrollment-v1/enrollment-<boot_id>.json`. Compare it on
+one test node per architecture before a fleet rollout. For node-agent v0.3.395
+it is `6609d8ecb3d47049b948e7ee121e4091922662ad7a63656973429d07b7d9db89` on amd64 and
+`e3465ef20fe684f42450da1937646c89eb17d0d762d31f1dc844199ac37811ce` on arm64.
+
+**Node-group roll procedure** for an upgrade that changes the fence object:
+
+1. Get the new digest of each architecture (above) and compare it with the
+   stored one:
+   `kubectl get configmap -n <release-namespace> <release>-fence-release -o jsonpath='{.data.fenceObjectSHA256\.amd64}'`
+   (and `\.arm64`). Architectures whose digest is equal need nothing.
+2. Plan capacity to replace (or reboot) every node that runs node-agent, and
+   tell the owners of Strict workloads: between step 3 reaching a node and that
+   node's reboot or replacement, exec in their pods is denied there.
+3. Upgrade with the changed architecture's digest and its acknowledgement set
+   to the new digest, for example:
+   `--set nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64=<new> --set nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.amd64=<new>`.
+4. Right away, roll every node group: replace the nodes (for example a managed
+   node group update, or a new node group, then cordon, drain and delete the old
+   nodes), or drain and reboot each node. A reboot clears the bpffs pins and the
+   `/run` record, and the new node-agent provisions a graph from the new object.
+5. Check each node: its exec-policy `SandboxPolicyNodeStatus` no longer reports
+   `ExecFenceOrphaned`, and node-agent logged the provisioning outcome `created`
+   (or `no-op`) with the new `objectSHA256`.
+
+Leaving `acknowledgeNodeCycling` set afterwards is harmless: it matches only that
+digest.
+
 ### SandboxPolicy CRD lifecycle and existing-install adoption
 
 The four SandboxPolicy definitions live in `templates/sandbox-policy-crds/`:
@@ -287,19 +380,19 @@ kubectl get vulnerabilitymanifests -A
 
 ## Uninstall
 
-> **Sandbox policy exec restart fence (designated fence build only).** If
-> `nodeAgent.sandboxPolicy.enabled` is set and node-agent runs the designated
-> exec-fence build, uninstalling does **not** turn off the exec restart fence
+> **Sandbox policy exec restart fence.** If
+> `nodeAgent.sandboxPolicy.enabled` is set and the exec restart fence is on
+> (`fenceRetirement.enabled`, node-agent v0.3.395 or later), uninstalling does **not** turn off the exec restart fence
 > on the nodes unless the authorized uninstall lift
 > (`nodeAgent.sandboxPolicy.fenceRetirement.enabled`, below) is enabled and its
-> pre-delete hook succeeds. The default node-agent build never attaches the
-> fence. Without a successful hook (`kubectl delete ns`, deleting the node-agent
+> pre-delete hook succeeds. With the fence off, node-agent never attaches it. Without a successful hook (`kubectl delete ns`, deleting the node-agent
 > DaemonSet, `helm uninstall --no-hooks`, or a failed hook, on the nodes it did
 > not retire), every exec in a Strict pod stays denied (EPERM) until an
 > administrator removes the fence on each such node. Setting `sandboxPolicy.enabled: false` does not remove it either.
 >
 > Read the rules below before you uninstall a release that uses
-> `nodeAgent.sandboxPolicy.fenceRetirement`.
+> `nodeAgent.sandboxPolicy.fenceRetirement` (step by step: the
+> [exec restart fence runbook](../../docs/features/exec-restart-fence.md)).
 
 You can uninstall this helm chart by running the following command (the
 `--timeout` matters with `nodeAgent.sandboxPolicy.fenceRetirement`; see
@@ -381,22 +474,36 @@ kubectl delete ns kubescape
 >   Kustomize `helmCharts` without `skipHooks`, are unsupported: the hook Job
 >   would run right after the install, ready nodes would retire their fence
 >   while node-agent runs, and the hook ServiceAccount would keep `create`.
-> - `nodeAgent.sandboxPolicy.fenceSelector` also needs a fence build of
->   node-agent but has no `fenceBuild` guard yet (deferred): the render does not
->   check the image.
+> - `nodeAgent.sandboxPolicy.fenceSelector` needs a node-agent built with the
+>   `fence_selector_publisher` tag, which the release image is not; the render
+>   does not check the image.
 > - Never use `--no-hooks` unless a reboot or break-glass follows. Reboot (or
 >   break-glass) before a reinstall, and before shrinking the node-agent
 >   DaemonSet on nodes with Strict workloads.
-> - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: true` to declare
->   that `nodeAgent.image` is the designated exec-fence build; the render fails
->   without it, because a default image has no retire consumer (every uninstall
->   would fail after the hook wait).
-> - Set `nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap` to the
->   node enrollment ConfigMap (key `enrollment.json`); node-agent also mounts the
->   host directory `/etc/kubescape/fence-retirement` read-only.
-> - The host directory `/etc/kubescape/fence-retirement` must exist on every
->   node before you enable this: it is a `hostPath` of type `Directory`, so on a
->   node without it node-agent pods stay in `ContainerCreating`.
+> - Use node-agent v0.3.395 or later: the render fails for an earlier version
+>   tag, which lacks the per-architecture fence.
+>   `fenceRetirement.fenceBuild` is deprecated and ignored.
+> - Set `nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256` to a map
+>   from each node architecture you run to the SHA-256 of the fence object
+>   embedded in that image for it, for example `{amd64: <digest>}` (see
+>   [Changing the fence object](#changing-the-fence-object-exec-restart-fence));
+>   the render fails without it. An upgrade that changes it needs a node roll.
+> - node-agent provisions its fence node-locally: at every start it
+>   runs `fence-provision` from its own image, which creates this boot's fence
+>   graph and its record under the host's `/run/kubescape/fence-enrollment-v1/`
+>   (or finds them). It uses only the host `/run`, `/sys/fs/bpf` and `/` mounts
+>   node-agent already has. The chart mounts no enrollment ConfigMap and no
+>   `/etc/kubescape/fence-retirement`, and refuses a non-empty
+>   `fenceRetirement.enrollmentConfigMap` (the fleet-wide enrollment is for
+>   qualification only). A node that was provisioned from that enrollment
+>   keeps `/etc/kubescape/fence-retirement` on the host, and node-local
+>   provisioning refuses it (`fleet-managed`, so `ExecFenceUnavailable`) while
+>   that directory exists: remove or archive it, then reboot the node (which
+>   also clears the old graph), or replace the node. A refused provisioning never blocks node-agent: its
+>   outcome is logged and added to the exec-policy status. It normally takes
+>   well under a second at each start, at most 85 s, and does not lengthen the
+>   startupProbe's worst case (node-agent's
+>   [Node-local fence provisioning](https://github.com/kubescape/node-agent/blob/main/docs/features/sandbox-policy.md)).
 > - Enable it in one release per cluster only: the `FenceRetirement` CRD is
 >   cluster-scoped and owned by the release that renders it.
 > - Do not disable it with `helm upgrade` while the fence build of node-agent
@@ -422,31 +529,12 @@ kubectl delete ns kubescape
 > and IG's [restart fence README](https://github.com/kubescape/inspektor-gadget/blob/main/gadgets/enforce_exec/restartfence/README.md).
 > These links resolve once those changes merge.
 >
-> **Known limitation (F3):** after break-glass, a reinstall of this chart on
-> that node runs without exec enforcement. Exec policies report
-> `ExecFenceAdoptionRefused` until a new fence graph is provisioned and
-> enrolled for the node, and re-provisioning is not productized.
->
-> To be able to keep node-agent off one node, prepare the values at install
-> time. Put the `DoesNotExist` entry in the **same** `matchExpressions` term as
-> `kubernetes.io/os`: separate `nodeSelectorTerms` are ORed, so a second term
-> would not exclude anything. Adding the entry later changes the pod template
-> and restarts node-agent on every node. In autoscaler mode, nodes of the
-> default group ignore `nodeAgent.affinity`; use a `NoExecute` taint there.
->
-> ```yaml
-> nodeAgent:
->   affinity:
->     nodeAffinity:
->       requiredDuringSchedulingIgnoredDuringExecution:
->         nodeSelectorTerms:
->           - matchExpressions:
->               - key: kubernetes.io/os
->                 operator: In
->                 values: [linux]
->               - key: <break-glass-label>
->                 operator: DoesNotExist
-> ```
+> **Re-enabling after break-glass, a reboot or an uninstall**, preparing the
+> break-glass label at install time, and checking that a node is protected:
+> see the [exec restart fence runbook](../../docs/features/exec-restart-fence.md).
+> With `nodeAgent.sandboxPolicy.fenceSelector` in autoscaler mode, nodes of the
+> default group ignore `nodeAgent.affinity`: use a `NoExecute` taint there to
+> keep node-agent off a node.
 
 ### Adjusting Resource Usage for Your Cluster
 
@@ -626,13 +714,13 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | nodeAgent.gVisorStart.runtimeHandler | string | `runsc` | Expected CRI runtime handler. |
 | nodeAgent.gVisorStart.stopObservations | bool | `false` | Also export container stops matched to verified starts. Requires `nodeAgent.gVisorStart.enabled`, an image containing node-agent #1094 and the extra trace points described in [setup and validation](../../docs/features/gvisor-start-source.md#stop-observations). |
 | nodeAgent.sandboxPolicy.enabled | bool | `false` | Enable node-agent sandbox policy (exec enforcement, and the privilege, network and file sections; needs the SandboxPolicy CRDs, node-agent #1054 for exec and node-agent #1067 for the sections, which older releases ignore). Writes the `sandboxPolicy*` config keys below, grants the SandboxPolicy RBAC (read SandboxPolicy, ClusterSandboxPolicy and SandboxPolicyClasses; create SandboxPolicyNodeStatus and update its status) and sets `mountPropagation: HostToContainer` on the node-agent `/host` and `/run` volumeMounts, which node-agent sandbox policy requires (it fails closed without it). The `sandboxPolicy*` keys cannot also be set through `nodeAgent.config.extra`. |
-| nodeAgent.sandboxPolicy.image | string | `""` | Required when enabled: the per-binding enforce_exec owner image (`sandboxPolicyImage`). On the qualified AL2023 kernels node-agent runs the shared engine from its compiled-in product images (node-agent #1101) and does not load it. |
+| nodeAgent.sandboxPolicy.image | string | `""` | The per-binding enforce_exec owner image (`sandboxPolicyImage`). Not needed from node-agent v0.3.389 on, which runs the shared engine from its compiled-in product images (node-agent #1101); required with an earlier release. |
 | nodeAgent.sandboxPolicy.privilegeImage | string | `ghcr.io/inspektor-gadget/gadget/enforce_privilege:latest` | `sandboxPolicyPrivilegeImage`: the privilege section gadget. node-agent loads it from the `tracers.tar` in its own image, not from a registry. An empty name turns the section off (node-agent refuses its policies with `PrivilegeNotConfigured`). |
 | nodeAgent.sandboxPolicy.networkImage | string | `ghcr.io/inspektor-gadget/gadget/enforce_network:latest` | `sandboxPolicyNetworkImage`: the network section gadget, from the node-agent `tracers.tar`. An empty name turns the section off (`NetworkNotConfigured`). |
 | nodeAgent.sandboxPolicy.fileImage | string | `ghcr.io/inspektor-gadget/gadget/enforce_file:latest` | `sandboxPolicyFileImage`: the file section gadget, from the node-agent `tracers.tar`. An empty name turns the section off (`FileNotConfigured`). |
 | nodeAgent.sandboxPolicy.runtimeHelperExemption | bool | `false` | `sandboxPolicyRuntimeHelperExemption`: the node operator's consent to exempt OCI runtime hooks in a pod's cgroup from the privilege section. When `false`, a Strict privilege section judges the hooks too. |
 | nodeAgent.sandboxPolicy.containerdSocket | string | `/run/containerd/containerd.sock` | `sandboxPolicyContainerdSocket`: an absolute path other than `/` (the chart refuses anything else; node-agent also requires it canonical). |
-| nodeAgent.sandboxPolicy.controlRoot | string | `/sys/fs/cgroup/kubescape-sandbox-policy` | `sandboxPolicyControlRoot`: the cgroup control root for bindings, an absolute path other than `/` (the chart refuses anything else; node-agent also requires it canonical). |
+| nodeAgent.sandboxPolicy.controlRoot | string | `""` | `sandboxPolicyControlRoot`: the legacy cgroup control root. node-agent v0.3.389 and later read none (empty by default); an earlier release requires one, for example `/sys/fs/cgroup/kubescape-sandbox-policy`. A set path must be absolute and not `/` (node-agent also requires it canonical). |
 | nodeAgent.sandboxPolicy.maxOwners | int | `0` | `sandboxPolicyMaxOwners`, a non-negative integer; `0` keeps node-agent's default (IG's legacy owner hard cap), and node-agent refuses a value above that cap. |
 | nodeAgent.sandboxPolicy.fileWriteActivity.maxPathsPerContainerHour | int | `200` | `sandboxPolicyFileWriteActivity`: most file-write activity rows of one container in one hour; more paths go to one overflow row. Counting is on only for workloads a policy with the annotation `kubescape.io/file-write-activity: "true"` selects. A positive integer; node-agent refuses more than 2000. If any of the three caps is out of range, node-agent warns and uses the defaults for all three. Memory worst case is about 90 MB at the defaults and about 1.8 GB at the maximums. |
 | nodeAgent.sandboxPolicy.fileWriteActivity.maxFilesPerDirectory | int | `20` | Distinct files of one directory kept by name; one more folds the directory to `dir/**`. A positive integer; node-agent refuses more than 1000. |
