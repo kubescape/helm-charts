@@ -13,6 +13,35 @@ io.containerd.nri.v1, ID nri. The validator runs only with enable = true.
 {{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
 {{- $startGate := default dict $sandboxPolicy.startGate }}
 {{- $key := toString (default "" $startGate.exemptionAnnotation) }}
+{{- /*
+additionalRequiredPlugins: the drop-in's required_plugins replaces the root
+config's list (mergo replaces a slice nested in the plugins map), so every
+other required NRI plugin must be listed here. NRI looks a required plugin up
+as <name> or <idx>-<name> (idx two digits, nri pkg/api ParsePluginName) and
+places no rule on <name>; the chart allows only a strict character set so the
+TOML array cannot break.
+*/}}
+{{- $extra := $startGate.additionalRequiredPlugins }}
+{{- if kindIs "invalid" $extra }}{{- $extra = list }}{{- end }}
+{{- if not (kindIs "slice" $extra) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must be a list of NRI plugin names, got %v" $extra) }}
+{{- end }}
+{{- if and $extra (not (and $sandboxPolicy.enabled $startGate.enabled $key)) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins is set, but it is rendered only into the containerd drop-in: set nodeAgent.sandboxPolicy.enabled, startGate.enabled and startGate.exemptionAnnotation too, or leave it empty" }}
+{{- end }}
+{{- $seen := dict }}
+{{- range $extra }}
+{{- if not (and (kindIs "string" .) (regexMatch "^([0-9]{2}-)?[a-z0-9][a-z0-9._-]*$" .)) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: %q is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, '.', '_' and '-', starting with a letter or digit)" (toString .)) }}
+{{- end }}
+{{- if regexMatch "^([0-9]{2}-)?kubescape-start-gate$" . }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must not list %q: the drop-in always requires 10-kubescape-start-gate" .) }}
+{{- end }}
+{{- if hasKey $seen . }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins lists %q twice" .) }}
+{{- end }}
+{{- $_ := set $seen . true }}
+{{- end }}
 {{- if and $components.nodeAgent.enabled $sandboxPolicy.enabled $startGate.enabled $key }}
 apiVersion: v1
 kind: ConfigMap
@@ -33,7 +62,8 @@ data:
     # root config, and all three settings override the root's: required_plugins
     # REPLACES any required_plugins list in the root config or in a drop-in
     # imported earlier (it is not merged), so list any other required NRI
-    # plugin here too, and a drop-in imported later that sets it replaces
+    # plugin here too (chart value
+    # nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins), and a drop-in imported later that sets it replaces
     # this list. The root config must not disable NRI
     # ([plugins.'io.containerd.nri.v1.nri'] disable = true); this file cannot
     # undo that. Install it only after node-agent with this key runs on every
@@ -49,6 +79,6 @@ data:
 
     [plugins.'io.containerd.nri.v1.nri'.default_validator]
       enable = true
-      required_plugins = ["10-kubescape-start-gate"]
+      required_plugins = {{ prepend $extra "10-kubescape-start-gate" | toJson }}
       tolerate_missing_plugins_annotation = {{ $key | quote }}
 {{- end }}

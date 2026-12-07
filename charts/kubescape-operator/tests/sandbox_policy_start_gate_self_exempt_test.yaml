@@ -182,3 +182,168 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: renders additionalRequiredPlugins after 10-kubescape-start-gate
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["00-other", "nvidia.cdi_v2"]
+    asserts:
+      - matchRegex:
+          path: data["kubescape-start-gate.toml"]
+          pattern: "\\n  required_plugins = \\[\"10-kubescape-start-gate\",\"00-other\",\"nvidia.cdi_v2\"\\]\\n"
+
+  - it: refuses a plugin name with a space
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["bad name"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "bad name" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses a plugin name that could break the TOML array
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["x\"]"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "x\"]" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses an empty plugin name
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: [""]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses an uppercase plugin name
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["Other"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "Other" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses a non-string plugin name
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: [5]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "5" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses a duplicate plugin name
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["00-other", "00-other"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins lists "00-other" twice'
+
+  - it: refuses 10-kubescape-start-gate
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["10-kubescape-start-gate"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must not list "10-kubescape-start-gate": the drop-in always requires 10-kubescape-start-gate'
+
+  - it: refuses kubescape-start-gate
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["kubescape-start-gate"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must not list "kubescape-start-gate": the drop-in always requires 10-kubescape-start-gate'
+
+  - it: refuses 05-kubescape-start-gate
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["05-kubescape-start-gate"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must not list "05-kubescape-start-gate": the drop-in always requires 10-kubescape-start-gate'
+
+  - it: refuses a non-list value
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "00-other"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must be a list of NRI plugin names, got 00-other'
+
+  - it: refuses additionalRequiredPlugins without an exemption key
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["00-other"]
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins is set, but it is rendered only into the containerd drop-in: set nodeAgent.sandboxPolicy.enabled, startGate.enabled and startGate.exemptionAnnotation too, or leave it empty"
