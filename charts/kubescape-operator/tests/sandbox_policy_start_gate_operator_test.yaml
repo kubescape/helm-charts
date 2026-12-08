@@ -1,0 +1,302 @@
+suite: Sandbox policy start gate - the operator runs ungated in autoscaler mode
+capabilities:
+  majorVersion: 1
+  minorVersion: 31
+  apiVersions:
+    - batch/v1
+tests:
+  - it: gives the operator no taint toleration by default in autoscaler mode
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - isNullOrEmpty:
+          path: spec.template.spec.tolerations
+
+  - it: appends the taint toleration to the operator in autoscaler mode
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: sandbox.kubescape.io/start-gate-not-ready
+            operator: Exists
+            effect: NoSchedule
+
+  - it: appends the operator taint toleration with the gate off
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: false
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: sandbox.kubescape.io/start-gate-not-ready
+            operator: Exists
+            effect: NoSchedule
+
+  - it: keeps operator.tolerations and appends the taint toleration
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.autoscaler.enabled: true
+      operator.tolerations:
+        - key: example.com/dedicated
+          operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: example.com/dedicated
+              operator: Exists
+            - key: sandbox.kubescape.io/start-gate-not-ready
+              operator: Exists
+              effect: NoSchedule
+
+  - it: keeps customScheduling.tolerations on the operator and appends the taint toleration
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.autoscaler.enabled: true
+      customScheduling.tolerations:
+        - operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - operator: Exists
+            - key: sandbox.kubescape.io/start-gate-not-ready
+              operator: Exists
+              effect: NoSchedule
+
+  - it: sets <key>/pod on the operator's pod template in autoscaler mode
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+
+  - it: sets no exemption on the operator without a key
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+
+  - it: keeps operator.podAnnotations next to the exemption
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.autoscaler.enabled: true
+      operator.podAnnotations:
+        team.example.com/owner: x
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["team.example.com/owner"]
+          value: x
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+
+  - it: refuses tolerate.example.com in operator.podAnnotations in autoscaler mode
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.autoscaler.enabled: true
+      operator.podAnnotations:
+        tolerate.example.com: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "operator.podAnnotations must not set tolerate.example.com: in autoscaler mode the chart sets tolerate.example.com/pod on the operator's pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com/pod in operator.podAnnotations in autoscaler mode
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.autoscaler.enabled: true
+      operator.podAnnotations:
+        tolerate.example.com/pod: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "operator.podAnnotations must not set tolerate.example.com/pod: in autoscaler mode the chart sets tolerate.example.com/pod on the operator's pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com/container.operator in operator.podAnnotations in autoscaler mode
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.autoscaler.enabled: true
+      operator.podAnnotations:
+        tolerate.example.com/container.operator: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "operator.podAnnotations must not set tolerate.example.com/container.operator: in autoscaler mode the chart sets tolerate.example.com/pod on the operator's pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: gives the operator no exemption and no taint toleration with autoscaler mode off
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      operator.podAnnotations:
+        team.example.com/owner: x
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notExists:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+      - isNullOrEmpty:
+          path: spec.template.spec.tolerations
+
+  - it: does not refuse the key in operator.podAnnotations with autoscaler mode off
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      operator.podAnnotations:
+        tolerate.example.com/pod: "true"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+
+  - it: gives the operator no exemption and no taint toleration with node-agent disabled
+    template: operator/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      capabilities.relevancy: disable
+      capabilities.runtimeObservability: disable
+      capabilities.networkPolicyService: disable
+      capabilities.runtimeDetection: disable
+      capabilities.malwareDetection: disable
+      capabilities.nodeProfileService: disable
+      capabilities.seccompProfileService: disable
+      capabilities.sandboxSeccomp: disable
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notExists:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+      - isNullOrEmpty:
+          path: spec.template.spec.tolerations
+
+  - it: allows the operator's service account in the exemption policy
+    template: node-agent/start-gate-exemption-policy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      operator.name: ks-operator
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "allowed")].expression
+          pattern: '"kubescape/ks-operator"'
+        documentIndex: 0
+
+  - it: leaves the operator out of the exemption policy when the operator is disabled
+    template: node-agent/start-gate-exemption-policy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      capabilities.operator: disable
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "allowed")].expression
+          pattern: 'kubescape/operator'
+        documentIndex: 0
+
+  - it: refuses tolerate.example.com/pod in additionalAnnotations in autoscaler mode
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.autoscaler.enabled: true
+      additionalAnnotations:
+        tolerate.example.com/pod: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalAnnotations must not set tolerate.example.com/pod: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"

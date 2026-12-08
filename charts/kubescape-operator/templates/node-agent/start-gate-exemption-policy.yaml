@@ -40,6 +40,10 @@ when the key is set; configmap.yaml validates the key and the gate settings.
 {{- if $components.storage.enabled }}
 {{- $accounts = append $accounts (printf "%s/%s" .Values.ksNamespace .Values.storage.name) }}
 {{- end }}
+{{- /* In autoscaler mode the operator carries <key>/pod (operator/deployment.yaml). Allowed whenever it is enabled, so turning autoscaler mode on later takes one upgrade; its service account is in ksNamespace, like node-agent's. */}}
+{{- if $components.operator.enabled }}
+{{- $accounts = append $accounts (printf "%s/%s" .Values.ksNamespace .Values.operator.name) }}
+{{- end }}
 {{- $accounts = $accounts | uniq }}
 {{- $name := printf "%s-start-gate-exemption" .Values.nodeAgent.name }}
 apiVersion: admissionregistration.k8s.io/v1
