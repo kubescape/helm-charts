@@ -68,6 +68,13 @@ writes the bootstrap with the overload manager's `max_heap_size_bytes` at 80% of
 start, so the chart refuses to render without one. Near the heap limit Envoy sheds new requests
 with a 503; the health listener bypasses the overload manager, so node-agent keeps the redirect.
 
+The HTTP chains' access log goes to the node controller over the bootstrap's `access_log` cluster
+(HTTP/2, `/run/kubescape-sandbox/access-log.sock`, the node controller's default listen address),
+and each server name logged is kept from idle release. Keep the bootstrap and the node controller
+image in step: without the cluster no entries arrive, and busy names are released as idle. The
+chart leaves the flush interval and idle time at the node controller's defaults (see its
+`docs/features/node-controller.md`, "The access log").
+
 ### Upgrades that drain
 
 A plain DaemonSet rollout stops the old pod before the new one listens, which node-agent's
