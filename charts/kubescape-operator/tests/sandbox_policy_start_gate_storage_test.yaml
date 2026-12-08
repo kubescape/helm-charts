@@ -1,0 +1,207 @@
+suite: Sandbox policy start gate - kubescape storage runs ungated
+capabilities:
+  majorVersion: 1
+  minorVersion: 31
+  apiVersions:
+    - batch/v1
+tests:
+  - it: gives storage no taint toleration by default
+    template: storage/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - isNullOrEmpty:
+          path: spec.template.spec.tolerations
+
+  - it: appends the taint toleration to storage
+    template: storage/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: sandbox.kubescape.io/start-gate-not-ready
+            operator: Exists
+            effect: NoSchedule
+
+  - it: appends the storage taint toleration with the gate off
+    template: storage/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: false
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: sandbox.kubescape.io/start-gate-not-ready
+            operator: Exists
+            effect: NoSchedule
+
+  - it: keeps storage.tolerations and appends the taint toleration
+    template: storage/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      storage.tolerations:
+        - key: example.com/dedicated
+          operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: example.com/dedicated
+              operator: Exists
+            - key: sandbox.kubescape.io/start-gate-not-ready
+              operator: Exists
+              effect: NoSchedule
+
+  - it: keeps customScheduling.tolerations on storage and appends the taint toleration
+    template: storage/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      customScheduling.tolerations:
+        - operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - operator: Exists
+            - key: sandbox.kubescape.io/start-gate-not-ready
+              operator: Exists
+              effect: NoSchedule
+
+  - it: sets <key>/pod on storage's pod template with an exemption key
+    template: storage/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+
+  - it: sets no exemption on storage without a key
+    template: storage/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+
+  - it: keeps storage.podAnnotations next to the exemption
+    template: storage/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      storage.podAnnotations:
+        team.example.com/owner: x
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["team.example.com/owner"]
+          value: x
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+
+  - it: refuses tolerate.example.com in storage.podAnnotations
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      storage.podAnnotations:
+        tolerate.example.com: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "storage.podAnnotations must not set tolerate.example.com: the chart sets tolerate.example.com/pod on kubescape storage's pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com/pod in storage.podAnnotations
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      storage.podAnnotations:
+        tolerate.example.com/pod: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "storage.podAnnotations must not set tolerate.example.com/pod: the chart sets tolerate.example.com/pod on kubescape storage's pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com/container.storage in storage.podAnnotations
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      storage.podAnnotations:
+        tolerate.example.com/container.storage: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "storage.podAnnotations must not set tolerate.example.com/container.storage: the chart sets tolerate.example.com/pod on kubescape storage's pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: gives storage no exemption and no taint toleration with node-agent disabled
+    template: storage/deployment.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.relevancy: disable
+      capabilities.runtimeObservability: disable
+      capabilities.networkPolicyService: disable
+      capabilities.runtimeDetection: disable
+      capabilities.malwareDetection: disable
+      capabilities.nodeProfileService: disable
+      capabilities.seccompProfileService: disable
+      capabilities.sandboxSeccomp: disable
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notExists:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+      - isNullOrEmpty:
+          path: spec.template.spec.tolerations

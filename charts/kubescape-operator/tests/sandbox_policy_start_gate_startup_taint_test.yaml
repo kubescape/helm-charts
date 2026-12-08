@@ -1,0 +1,405 @@
+suite: Sandbox policy start gate startup taint
+capabilities:
+  majorVersion: 1
+  minorVersion: 31
+  apiVersions:
+    - batch/v1
+tests:
+  - it: renders no taint key and no taint toleration by default
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - isNullOrEmpty:
+          path: spec.template.spec.tolerations
+
+  - it: renders no sandboxPolicyStartGateStartupTaint by default
+    template: node-agent/configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: sandboxPolicyStartGateStartupTaint
+
+  - it: renders sandboxPolicyStartGateStartupTaint with the default key
+    template: node-agent/configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyStartGateStartupTaint": "sandbox\.kubescape\.io/start-gate-not-ready",'
+
+  - it: appends a NoSchedule toleration for the taint
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: sandbox.kubescape.io/start-gate-not-ready
+            operator: Exists
+            effect: NoSchedule
+
+  - it: keeps nodeAgent.tolerations and appends the taint toleration
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.tolerations:
+        - key: example.com/dedicated
+          operator: Equal
+          value: agents
+          effect: NoSchedule
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: example.com/dedicated
+              operator: Equal
+              value: agents
+              effect: NoSchedule
+            - key: sandbox.kubescape.io/start-gate-not-ready
+              operator: Exists
+              effect: NoSchedule
+
+  - it: keeps customScheduling.tolerations and appends the taint toleration
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      customScheduling.tolerations:
+        - operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - operator: Exists
+            - key: sandbox.kubescape.io/start-gate-not-ready
+              operator: Exists
+              effect: NoSchedule
+
+  - it: appends the taint toleration on every multipleDaemonSets DaemonSet
+    template: node-agent/daemonsets.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.multipleDaemonSets.enabled: true
+      nodeAgent.multipleDaemonSets.configurations:
+        - nodeSelector:
+            kubescape.io/node-group: first
+        - nodeSelector:
+            kubescape.io/node-group: second
+    asserts:
+      - hasDocuments:
+          count: 2
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: sandbox.kubescape.io/start-gate-not-ready
+            operator: Exists
+            effect: NoSchedule
+
+  - it: appends the taint toleration in the autoscaler DaemonSet template
+    template: node-agent/template-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["daemonset-template.yaml"]
+          pattern: '\n\s+- key: "sandbox\.kubescape\.io/start-gate-not-ready"\n\s+operator: Exists\n\s+effect: NoSchedule\n'
+
+  - it: renders a custom key in the config and the toleration
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: startup-taint.cluster-autoscaler.kubernetes.io/ks-gate
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: startup-taint.cluster-autoscaler.kubernetes.io/ks-gate
+            operator: Exists
+            effect: NoSchedule
+
+  - it: accepts a taint key without a prefix
+    template: node-agent/configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: Start_Gate.not-ready
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyStartGateStartupTaint": "Start_Gate\.not-ready",'
+
+  - it: refuses effect NoExecute
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.effect: NoExecute
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.startupTaint.effect must be NoSchedule (node-agent removes only a NoSchedule startup taint; NoExecute would evict running pods), got NoExecute'
+
+  - it: refuses effect PreferNoSchedule
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.effect: PreferNoSchedule
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.startupTaint.effect must be NoSchedule (node-agent removes only a NoSchedule startup taint; NoExecute would evict running pods), got PreferNoSchedule'
+
+  - it: refuses the taint key 'bad key'
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: "bad key"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a valid taint key (an optional lowercase DNS subdomain prefix and \"/\", then a name of at most 63 characters of letters, digits, '-', '_' and '.', starting and ending with a letter or digit), got \"bad key\""
+
+  - it: refuses the taint key 'a/b/c'
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: "a/b/c"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a valid taint key (an optional lowercase DNS subdomain prefix and \"/\", then a name of at most 63 characters of letters, digits, '-', '_' and '.', starting and ending with a letter or digit), got \"a/b/c\""
+
+  - it: refuses the taint key 'UPPER.example.com/x'
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: "UPPER.example.com/x"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a valid taint key (an optional lowercase DNS subdomain prefix and \"/\", then a name of at most 63 characters of letters, digits, '-', '_' and '.', starting and ending with a letter or digit), got \"UPPER.example.com/x\""
+
+  - it: refuses the taint key '/x'
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: "/x"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a valid taint key (an optional lowercase DNS subdomain prefix and \"/\", then a name of at most 63 characters of letters, digits, '-', '_' and '.', starting and ending with a letter or digit), got \"/x\""
+
+  - it: refuses the taint key 'example.com/'
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: "example.com/"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a valid taint key (an optional lowercase DNS subdomain prefix and \"/\", then a name of at most 63 characters of letters, digits, '-', '_' and '.', starting and ending with a letter or digit), got \"example.com/\""
+
+  - it: refuses the taint key '-x'
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: "-x"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a valid taint key (an optional lowercase DNS subdomain prefix and \"/\", then a name of at most 63 characters of letters, digits, '-', '_' and '.', starting and ending with a letter or digit), got \"-x\""
+
+  - it: refuses the taint key 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a valid taint key (an optional lowercase DNS subdomain prefix and \"/\", then a name of at most 63 characters of letters, digits, '-', '_' and '.', starting and ending with a letter or digit), got \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\""
+
+  - it: refuses the taint key ''
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a valid taint key (an optional lowercase DNS subdomain prefix and \"/\", then a name of at most 63 characters of letters, digits, '-', '_' and '.', starting and ending with a letter or digit), got \"\""
+
+  - it: refuses a non-string taint key
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.key: 5
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a string, got 5"
+
+  - it: refuses a non-bool enabled
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: "yes"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.enabled must be true or false"
+
+  - it: renders the config key and the toleration with the gate off (stale-taint removal)
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: false
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.tolerations
+          content:
+            key: sandbox.kubescape.io/start-gate-not-ready
+            operator: Exists
+            effect: NoSchedule
+
+  - it: renders sandboxPolicyStartGateStartupTaint with the gate off
+    template: node-agent/configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: false
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyStartGateStartupTaint": "sandbox\.kubescape\.io/start-gate-not-ready",'
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: sandboxPolicyStartGateEnabled
+
+  - it: refuses the taint with sandboxPolicy off
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint.enabled requires nodeAgent.sandboxPolicy.enabled"
+
+  - it: refuses the taint with node-agent older than v0.3.426
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.image.tag: v0.3.425
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint needs node-agent v0.3.426 or later (an older node-agent never removes the taint, so the nodes would take no new pods), got v0.3.425"
+
+  - it: refuses sandboxPolicyStartGateStartupTaint in nodeAgent.config.extra
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.config.extra:
+        sandboxPolicyStartGateStartupTaint: x
+    asserts:
+      - failedTemplate:
+          errorMessage: "configure sandboxPolicyStartGateStartupTaint through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateStartupTaint"

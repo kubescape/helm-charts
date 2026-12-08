@@ -35,7 +35,12 @@ when the key is set; configmap.yaml validates the key and the gate settings.
 {{- fail (printf "nodeAgent.sandboxPolicy.startGate.exemptionPolicy.allowedServiceAccounts: %q is not <namespace>/<serviceaccount>" (toString .)) }}
 {{- end }}
 {{- end }}
-{{- $accounts = append $accounts (printf "%s/%s" .Values.ksNamespace .Values.nodeAgent.name) | uniq }}
+{{- $accounts = append $accounts (printf "%s/%s" .Values.ksNamespace .Values.nodeAgent.name) }}
+{{- /* kubescape storage carries <key>/pod (storage/deployment.yaml): node-agent waits for it before it registers the gate. */}}
+{{- if $components.storage.enabled }}
+{{- $accounts = append $accounts (printf "%s/%s" .Values.ksNamespace .Values.storage.name) }}
+{{- end }}
+{{- $accounts = $accounts | uniq }}
 {{- $name := printf "%s-start-gate-exemption" .Values.nodeAgent.name }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy

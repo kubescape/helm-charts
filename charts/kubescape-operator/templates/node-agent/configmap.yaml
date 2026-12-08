@@ -46,7 +46,38 @@
 {{- fail "nodeAgent.sandboxPolicy.startGate.exemptionAnnotation requires nodeAgent.sandboxPolicy.startGate.enabled (node-agent reads it only with the gate on)" }}
 {{- end }}
 {{- /* Refused whether or not sandboxPolicy is enabled: the chart validates these keys and renders them only through startGate. */}}
-{{- range $key := list "sandboxPolicyStartGateEnabled" "sandboxPolicyStartGateExemptionAnnotation" }}
+{{- /* Startup taint (owner decisions D3/D4): provisioning puts <key>:NoSchedule on new nodes; node-agent
+     v0.3.426 and later remove it from their own Node on the gate's first Connected. The chart renders only
+     the key (sandboxPolicyStartGateStartupTaint) and node-agent's toleration. */}}
+{{- $taint := default dict $startGate.startupTaint }}
+{{- if not (or (kindIs "invalid" $taint.enabled) (kindIs "bool" $taint.enabled)) }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.startupTaint.enabled must be true or false" }}
+{{- end }}
+{{- if $taint.enabled }}
+{{- /* Needs sandboxPolicy only, as node-agent does: with the gate off, node-agent removes a stale taint at start (D3). */}}
+{{- if not $sandboxPolicy.enabled }}
+{{- fail "nodeAgent.sandboxPolicy.startGate.startupTaint.enabled requires nodeAgent.sandboxPolicy.enabled" }}
+{{- end }}
+{{- $taintKey := $taint.key }}
+{{- if not (kindIs "string" $taintKey) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a string, got %v" $taintKey) }}
+{{- end }}
+{{- /* A taint key is a Kubernetes qualified name: an optional DNS subdomain prefix (at most 253 characters) and "/",
+     then a name of at most 63 characters (node-agent checks validation.IsQualifiedName). */}}
+{{- $parts := splitList "/" $taintKey }}
+{{- $taintName := last $parts }}
+{{- $taintPrefix := "" }}
+{{- if eq (len $parts) 2 }}{{- $taintPrefix = first $parts }}{{- end }}
+{{- if or (gt (len $parts) 2) (and (eq (len $parts) 2) (or (gt (len $taintPrefix) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $taintPrefix)))) (gt (len $taintName) 63) (not (regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$" $taintName)) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.startupTaint.key must be a valid taint key (an optional lowercase DNS subdomain prefix and \"/\", then a name of at most 63 characters of letters, digits, '-', '_' and '.', starting and ending with a letter or digit), got %q" $taintKey) }}
+{{- end }}
+{{- $effect := $taint.effect }}
+{{- if kindIs "invalid" $effect }}{{- $effect = "NoSchedule" }}{{- end }}
+{{- if ne (toString $effect) "NoSchedule" }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.startupTaint.effect must be NoSchedule (node-agent removes only a NoSchedule startup taint; NoExecute would evict running pods), got %v" $effect) }}
+{{- end }}
+{{- end }}
+{{- range $key := list "sandboxPolicyStartGateEnabled" "sandboxPolicyStartGateExemptionAnnotation" "sandboxPolicyStartGateStartupTaint" }}
 {{- if hasKey (default dict $.Values.nodeAgent.config.extra) $key }}
 {{- fail (printf "configure %s through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.%s" $key $key) }}
 {{- end }}
@@ -58,6 +89,9 @@
 {{- $agentTag := first (splitList "@" (toString .Values.nodeAgent.image.tag)) }}
 {{- $agentVersion := regexFind "^v?[0-9]+\\.[0-9]+\\.[0-9]+" $agentTag }}
 {{- $legacyAgent := and $agentVersion (semverCompare "<0.3.389" $agentVersion) }}
+{{- if and $taint.enabled $agentVersion (semverCompare "<0.3.426" $agentVersion) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.startGate.startupTaint needs node-agent v0.3.426 or later (an older node-agent never removes the taint, so the nodes would take no new pods), got %s" $agentTag) }}
+{{- end }}
 {{- $image := toString (default "" $sandboxPolicy.image) }}
 {{- if ne (trim $image) $image }}
 {{- fail "nodeAgent.sandboxPolicy.image must not have leading or trailing whitespace" }}
@@ -149,6 +183,9 @@ data:
         {{- if $startGate.enabled }}
         "sandboxPolicyStartGateEnabled": true,
         "sandboxPolicyStartGateExemptionAnnotation": {{ default "" $startGate.exemptionAnnotation | toJson }},
+        {{- end }}
+        {{- if $taint.enabled }}
+        "sandboxPolicyStartGateStartupTaint": {{ $taint.key | toJson }},
         {{- end }}
         "sandboxPolicyContainerdSocket": {{ $sandboxPolicy.containerdSocket | toJson }},
         "sandboxPolicyControlRoot": {{ $sandboxPolicy.controlRoot | toJson }},

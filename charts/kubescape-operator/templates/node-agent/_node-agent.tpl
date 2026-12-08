@@ -245,8 +245,11 @@ Parameters:
         - SYS_RESOURCE
         - IPC_LOCK
         - NET_RAW
-        {{- /* Only the fence GC (open_by_handle_at) needs it, and only a fence build runs it. */}}
-        {{- if or (include "fenceRetirement.enabled" .) (index (fromYaml (include "fenceSelector.config" .)) "enabled") }}
+        {{- /* open_by_handle_at on cgroup v2 handles: the fence GC (only a fence build runs it) and the NRI start gate's
+             cgroup-gone check, whose self-test refuses to enable the gate without it (node-agent cgroupgone_linux.go). */}}
+        {{- $dacSandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+        {{- $dacStartGate := default dict $dacSandboxPolicy.startGate }}
+        {{- if or (include "fenceRetirement.enabled" .) (index (fromYaml (include "fenceSelector.config" .)) "enabled") (and $dacSandboxPolicy.enabled $dacStartGate.enabled) }}
         - DAC_READ_SEARCH
         {{- end }}
     seLinuxOptions:
@@ -596,6 +599,15 @@ tolerations:
 {{ toYaml .Values.nodeAgent.tolerations | nindent 2 }}
 {{- else if .Values.customScheduling.tolerations }}
 {{ toYaml .Values.customScheduling.tolerations | nindent 2 }}
+{{- end }}
+{{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+{{- $startGate := default dict $sandboxPolicy.startGate }}
+{{- $startupTaint := default dict $startGate.startupTaint }}
+{{- if and $sandboxPolicy.enabled $startupTaint.enabled }}
+{{- /* node-agent must run on a node that still carries the startup taint: it is what removes it. Appended, so user tolerations are kept. */}}
+  - key: {{ $startupTaint.key | toJson }}
+    operator: Exists
+    effect: NoSchedule
 {{- end }}
 {{- end -}}
 
