@@ -159,6 +159,12 @@ tests:
           path: /run/kubescape-sandbox
           type: DirectoryOrCreate
   - contains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts
+      content: {name: run, mountPath: /run/kubescape-sandbox}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: run, mountPath: /run/kubescape-sandbox}
+  - contains:
       path: spec.template.spec.volumes
       content:
         name: admin
@@ -487,6 +493,12 @@ tests:
   - matchRegex:
       path: data["envoy.yaml"]
       pattern: 're2\.max_program_size\.error_level: 2048'
+  - matchRegex:
+      path: data["envoy.yaml"]
+      pattern: 'explicit_http_config: \{ http2_protocol_options: \{\} \}'
+  - matchRegex:
+      path: data["envoy.yaml"]
+      pattern: '- name: access_log\n(.*\n)*?\s+typed_extension_protocol_options: \*h2_only\n(.*\n)*?.*pipe: \{ path: /run/kubescape-sandbox/access-log\.sock \}'
   - matchRegex:
       path: data["run-envoy.sh"]
       pattern: 'exec "\$\{ENVOY_BIN:-envoy\}" -c "\$out" "\$@"'

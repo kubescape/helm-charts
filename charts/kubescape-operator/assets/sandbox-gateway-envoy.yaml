@@ -2,8 +2,9 @@
 # Envoy bootstrap for the per-node egress gateway. Floor: Envoy 1.40 (tested image: 1.40.2).
 #
 # This file holds only what never changes while Envoy runs: the clusters, the stats and
-# memory settings and the admin socket. The two listeners and every leaf certificate come
-# from the node controller over one delta ADS stream. The redirect listener:
+# memory settings and the admin socket. The two listeners, the routes of the two HTTP
+# chains and every leaf certificate come from the node controller over one delta ADS
+# stream. The redirect listener:
 #
 #   redirected pod connection -> original_dst restores the destination, then the
 #   listener filters wait up to 1s for the client's first bytes
@@ -36,8 +37,8 @@ admin:
   address: { pipe: { path: /run/sandbox-gateway/envoy-admin.sock, mode: 432 } }
 
 dynamic_resources:
-  # One delta stream for listeners and secrets. Per-secret streams were capped by the
-  # cluster's max_requests, and new names hung past 1,023.
+  # One delta stream for listeners, routes and secrets. Per-secret streams were capped by
+  # the cluster's max_requests, and new names hung past 1,023.
   ads_config:
     api_type: DELTA_GRPC
     transport_api_version: V3
@@ -160,3 +161,12 @@ static_resources:
     load_assignment:
       cluster_name: node_controller
       endpoints: [{ lb_endpoints: [{ endpoint: { address: { pipe: { path: /run/kubescape-sandbox/gateway.sock } } } }] }]
+
+  # The node controller's access log service, on its own socket so log bursts never share the ADS connection.
+  - name: access_log
+    type: STATIC
+    connect_timeout: 1s
+    typed_extension_protocol_options: *h2_only
+    load_assignment:
+      cluster_name: access_log
+      endpoints: [{ lb_endpoints: [{ endpoint: { address: { pipe: { path: /run/kubescape-sandbox/access-log.sock } } } }] }]
