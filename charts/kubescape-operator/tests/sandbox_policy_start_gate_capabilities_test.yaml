@@ -1,0 +1,77 @@
+suite: Sandbox policy start gate capabilities
+capabilities:
+  majorVersion: 1
+  minorVersion: 31
+  apiVersions:
+    - batch/v1
+tests:
+  - it: adds DAC_READ_SEARCH with the start gate (its cgroup-gone self-test needs it)
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
+          content: DAC_READ_SEARCH
+
+  - it: adds no DAC_READ_SEARCH with sandboxPolicy but the gate off
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
+          content: DAC_READ_SEARCH
+
+  - it: adds no DAC_READ_SEARCH without sandboxPolicy
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.startGate.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
+          content: DAC_READ_SEARCH
+
+  - it: adds DAC_READ_SEARCH on every multipleDaemonSets DaemonSet
+    template: node-agent/daemonsets.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.multipleDaemonSets.enabled: true
+      nodeAgent.multipleDaemonSets.configurations:
+        - nodeSelector:
+            kubescape.io/node-group: first
+        - nodeSelector:
+            kubescape.io/node-group: second
+    asserts:
+      - hasDocuments:
+          count: 2
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.capabilities.add
+          content: DAC_READ_SEARCH
+
+  - it: adds DAC_READ_SEARCH in the autoscaler DaemonSet template
+    template: node-agent/template-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["daemonset-template.yaml"]
+          pattern: '\n\s+- DAC_READ_SEARCH\n'
