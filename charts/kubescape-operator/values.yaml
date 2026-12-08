@@ -1221,9 +1221,9 @@ nodeAgent:
       # storage's pod template (after storage.tolerations); storage's CNI, CSI
       # node plugin and volume provisioner or CSI controller (for its PVC)
       # must tolerate the taint too, or run on an untainted node. In autoscaler mode the
-      # operator creates node-agent's DaemonSets and is not exempted: give it
-      # an untainted node or this toleration in operator.tolerations (see the
-      # README, "Autoscaler mode"). The chart checks the
+      # operator creates node-agent's DaemonSets, so the chart appends the
+      # same toleration to the operator's pod template too (after
+      # operator.tolerations; see the README, "Autoscaler mode"). The chart checks the
       # node-agent version only for a semver tag.
       startupTaint:
         enabled: false
@@ -1254,7 +1254,10 @@ nodeAgent:
       #   allowed: the gate's own pod must start where the runtime requires
       #   the plugin. So is kubescape storage's (when storage is enabled):
       #   node-agent waits for storage before it registers the gate, and the
-      #   chart sets <key>/pod on storage's pod template. This is the service account in the pod spec, not the
+      #   chart sets <key>/pod on storage's pod template. So is the
+      #   operator's (when the operator is enabled): in autoscaler mode it
+      #   creates node-agent's DaemonSets, and the chart sets <key>/pod on its
+      #   pod template. This is the service account in the pod spec, not the
       #   requester, because controllers create pods on a workload's behalf.
       #   An entry is only as strong as pod-create RBAC in its namespace:
       #   anyone who can create pods there can set that serviceAccountName.

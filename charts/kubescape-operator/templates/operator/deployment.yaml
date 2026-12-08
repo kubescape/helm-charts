@@ -30,6 +30,19 @@ spec:
       annotations:
         {{- include "kubescape-operator.annotations" (dict "Values" .Values) | nindent 8 }}
         {{- with .Values.operator.podAnnotations }}{{- toYaml . | nindent 8 }}{{- end }}
+        {{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+        {{- $startGate := default dict $sandboxPolicy.startGate }}
+        {{- if and $components.nodeAgent.enabled .Values.nodeAgent.autoscaler.enabled $sandboxPolicy.enabled $startGate.enabled $startGate.exemptionAnnotation }}
+        {{- $selfExempt := printf "%s/pod" $startGate.exemptionAnnotation }}
+        {{- /* additionalAnnotations is refused for these keys by node-agent.podAnnotations (rendered into the autoscaler's template ConfigMap), under the same condition. */}}
+        {{- range $k, $_ := (default dict .Values.operator.podAnnotations) }}
+        {{- if or (eq $k $startGate.exemptionAnnotation) (eq $k $selfExempt) (hasPrefix (printf "%s/container." $startGate.exemptionAnnotation) $k) }}
+        {{- fail (printf "operator.podAnnotations must not set %s: in autoscaler mode the chart sets %s on the operator's pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration" $k $selfExempt) }}
+        {{- end }}
+        {{- end }}
+        {{- /* In autoscaler mode the operator creates node-agent's DaemonSets: it must start on a node whose runtime requires the gate. */}}
+        {{ $selfExempt }}: "true"
+        {{- end }}
         checksum/operator-config: {{ $checksums.operatorConfig }}
         checksum/cloud-secret: {{ $checksums.cloudSecret }}
         checksum/cloud-config: {{ $checksums.cloudConfig }}
@@ -418,6 +431,13 @@ spec:
       {{- toYaml .Values.operator.tolerations | nindent 8 }}
       {{- else if .Values.customScheduling.tolerations }}
       {{- toYaml .Values.customScheduling.tolerations | nindent 8 }}
+      {{- end }}
+      {{- $startupTaint := default dict (default dict (default dict .Values.nodeAgent.sandboxPolicy).startGate).startupTaint }}
+      {{- if and $components.nodeAgent.enabled .Values.nodeAgent.autoscaler.enabled (default dict .Values.nodeAgent.sandboxPolicy).enabled $startupTaint.enabled }}
+      {{- /* In autoscaler mode node-agent's DaemonSets, and so the taint's removal, wait for the operator: it must schedule on a tainted node. */}}
+        - key: {{ $startupTaint.key | toJson }}
+          operator: Exists
+          effect: NoSchedule
       {{- end }}
       {{- include "kubescape-operator.priorityClassName" (dict "component" .Values.operator "global" .Values.customScheduling) | nindent 6 }}
 {{- end }}
