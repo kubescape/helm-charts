@@ -1191,6 +1191,38 @@ nodeAgent:
       # The exemption annotation tolerates ALL required plugins, not only the
       # gate (containerd returns before checking the list).
       additionalRequiredPlugins: []
+      # Startup taint (opt-in; needs node-agent v0.3.426 or later, the
+      # chart's default image). Node provisioning puts <key>:NoSchedule on
+      # each new node (kubelet --register-with-taints=<key>=:NoSchedule,
+      # k3s --node-taint, an EKS node group taint with effect NO_SCHEDULE,
+      # Karpenter NodePool startupTaints); the chart writes nothing to the
+      # nodes. With enabled, the chart renders
+      # sandboxPolicyStartGateStartupTaint = key and a matching node-agent
+      # toleration (appended to nodeAgent.tolerations). node-agent removes
+      # the taint from its own Node on the gate's first Connected, keeps it
+      # while the gate is Unavailable (and reports why), and does not put it
+      # back (not on a reboot either). It covers new scheduling only: pods
+      # already bound to a rebooting node are held by the runtime's
+      # required_plugins (the drop-in above), not by this taint.
+      # Needs sandboxPolicy.enabled; meant for use with startGate.enabled.
+      # With the gate off and this set, node-agent removes a stale taint with
+      # the key once its sandbox policy service has started. Retiring it: stop provisioning the taint first, keep
+      # this set until node-agent has removed it from every node (or remove it
+      # with kubectl taint node <node> <key>:NoSchedule-), then disable. See
+      # the README, "NRI start gate: startup taint".
+      # node-agent waits for kubescape storage before it connects the gate or
+      # removes the taint, so the chart appends the same toleration to
+      # storage's pod template (after storage.tolerations); storage's CNI and
+      # CSI node plugin must tolerate the taint too. The chart checks the
+      # node-agent version only for a semver tag.
+      startupTaint:
+        enabled: false
+        # A valid taint key (qualified name). The cluster autoscaler treats
+        # keys prefixed startup-taint.cluster-autoscaler.kubernetes.io/ as
+        # startup taints.
+        key: sandbox.kubescape.io/start-gate-not-ready
+        # Only NoSchedule: the render fails on NoExecute or any other effect.
+        effect: NoSchedule
       # Admission restriction on the exemption annotation (condition 1),
       # rendered only when exemptionAnnotation is set: a
       # ValidatingAdmissionPolicy and its binding (admissionregistration.k8s.io/v1).
@@ -1210,7 +1242,9 @@ nodeAgent:
       # - the pod (or template) runs as one of allowedServiceAccounts
       #   (<namespace>/<name>). node-agent's own service account is always
       #   allowed: the gate's own pod must start where the runtime requires
-      #   the plugin. This is the service account in the pod spec, not the
+      #   the plugin. So is kubescape storage's (when storage is enabled):
+      #   node-agent waits for storage before it registers the gate, and the
+      #   chart sets <key>/pod on storage's pod template. This is the service account in the pod spec, not the
       #   requester, because controllers create pods on a workload's behalf.
       #   An entry is only as strong as pod-create RBAC in its namespace:
       #   anyone who can create pods there can set that serviceAccountName.
@@ -1370,7 +1404,7 @@ nodeAgent:
   image:
     # -- source code: https://github.com/kubescape/node-agent
     repository: quay.io/kubescape/node-agent
-    tag: v0.3.422
+    tag: v0.3.426
     pullPolicy: IfNotPresent
 
   # Rolling update of the node-agent DaemonSets (the single DaemonSet, the

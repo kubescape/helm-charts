@@ -597,6 +597,15 @@ tolerations:
 {{- else if .Values.customScheduling.tolerations }}
 {{ toYaml .Values.customScheduling.tolerations | nindent 2 }}
 {{- end }}
+{{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+{{- $startGate := default dict $sandboxPolicy.startGate }}
+{{- $startupTaint := default dict $startGate.startupTaint }}
+{{- if and $sandboxPolicy.enabled $startupTaint.enabled }}
+{{- /* node-agent must run on a node that still carries the startup taint: it is what removes it. Appended, so user tolerations are kept. */}}
+  - key: {{ $startupTaint.key | toJson }}
+    operator: Exists
+    effect: NoSchedule
+{{- end }}
 {{- end -}}
 
 {{/*
