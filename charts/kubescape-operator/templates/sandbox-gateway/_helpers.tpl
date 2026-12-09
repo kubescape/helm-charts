@@ -42,6 +42,9 @@ sandbox-gateway-root-ca
 {{- if semverCompare "<1.30.0-0" .Capabilities.KubeVersion.Version }}
 {{- fail (printf "capabilities.sandboxGateway requires Kubernetes 1.30 or later (the gateway's preStop sleep action), got %s" .Capabilities.KubeVersion.Version) }}
 {{- end }}
+{{- if and (dig "netnsUpstream" "enabled" false $gw) (eq $gw.envoy.image.repository "envoyproxy/envoy") }}
+{{- fail "sandboxGateway.netnsUpstream.enabled requires sandboxGateway.envoy.image to be the custom gateway Envoy image (with envoy-netns-launch), not stock envoyproxy/envoy" }}
+{{- end }}
 {{- range $name := list "nodeController" "processor" "drainHelper" }}
 {{- if empty (get (get $gw $name) "image").tag }}
 {{- fail (printf "sandboxGateway.%s.image.tag is required when capabilities.sandboxGateway is enabled" $name) }}

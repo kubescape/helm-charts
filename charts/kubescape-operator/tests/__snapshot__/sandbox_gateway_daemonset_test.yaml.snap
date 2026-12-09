@@ -110,12 +110,12 @@ matches the snapshot:
             type: ORIGINAL_DST
             lb_policy: CLUSTER_PROVIDED
             connect_timeout: 5s
-            typed_extension_protocol_options:
+            typed_extension_protocol_options: &upstream_tls_http
               envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
                 "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
                 upstream_http_protocol_options: { auto_sni: true, auto_san_validation: true }
                 auto_config: { http2_protocol_options: {}, http_protocol_options: {} }
-            transport_socket:
+            transport_socket: &upstream_tls
               name: envoy.transport_sockets.tls
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
@@ -131,6 +131,39 @@ matches the snapshot:
             type: ORIGINAL_DST
             lb_policy: CLUSTER_PROVIDED
             connect_timeout: 5s
+
+          # orig_dst_tls and orig_dst, but each connection is opened in the source pod's network
+          # namespace, so the destination sees the pod's address and the pod's network policies
+          # apply. The node controller's chains use these with -netns-upstream, and every one of
+          # them sets the namespace path (a link node-agent writes) in filter state: without it
+          # Envoy would connect from the node's namespace. A path Envoy cannot open fails the
+          # connection; it never falls back to the node's namespace. Pools are per
+          # downstream connection, so no pod ever gets another pod's upstream connection, and
+          # keepalive closes a connection stuck in a deleted pod's namespace in about 20 s.
+          - name: orig_dst_tls_netns
+            type: ORIGINAL_DST
+            lb_policy: CLUSTER_PROVIDED
+            connect_timeout: 5s
+            typed_extension_protocol_options: *upstream_tls_http
+            transport_socket: *upstream_tls
+            connection_pool_per_downstream_connection: true
+            upstream_connection_options: &netns_keepalive
+              tcp_keepalive: { keepalive_time: 10, keepalive_interval: 5, keepalive_probes: 2 }
+            upstream_bind_config: &netns_bind
+              source_address: { address: 0.0.0.0, port_value: 0 }
+              extra_source_addresses: [{ address: { address: "::", port_value: 0 } }]
+              local_address_selector:
+                name: envoy.upstream.local_address_selector.filter_state_override
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.local_address_selectors.filter_state_override.v3.Config
+
+          - name: orig_dst_netns
+            type: ORIGINAL_DST
+            lb_policy: CLUSTER_PROVIDED
+            connect_timeout: 5s
+            connection_pool_per_downstream_connection: true
+            upstream_connection_options: *netns_keepalive
+            upstream_bind_config: *netns_bind
 
           # The node controller: the ADS stream.
           - name: xds
@@ -187,14 +220,38 @@ matches the snapshot:
         #   ENVOY_BOOTSTRAP       the bootstrap (default /etc/envoy/envoy.yaml)
         #   ENVOY_RENDERED        where the bootstrap with the limit is written (default
         #                         /run/sandbox-gateway/envoy.yaml)
-        #   SANDBOX_GATEWAY_NETNS_UPSTREAM  true runs envoy-netns, the copy with CAP_SYS_ADMIN as a file
-        #                         capability, for the node controller's -netns-upstream; the container
-        #                         must then add SYS_ADMIN. Unset or false runs envoy, which needs none.
+        #   SANDBOX_GATEWAY_NETNS_UPSTREAM  true runs Envoy with CAP_SYS_ADMIN, for the node
+        #                         controller's -netns-upstream: envoy-netns-launch raises it to ambient
+        #                         and this script refuses to go on unless it is effective. The container
+        #                         must add SYS_ADMIN and allow privilege escalation. Unset or false runs
+        #                         envoy with no capability, as before.
         #
         # With neither a memory limit nor ENVOY_MAX_HEAP_BYTES, Envoy does not start. Arguments are
         # passed to Envoy. Hot restart is off: on the host network its socket would clash with
         # another Envoy's on the node, such as cilium-envoy's.
         set -eu
+
+        netns=${SANDBOX_GATEWAY_NETNS_UPSTREAM:-false}
+        case "$netns" in
+        true)
+          # First pass: back in here through the launcher, with SYS_ADMIN ambient.
+          if [ -z "${RUN_ENVOY_LAUNCHED:-}" ]; then
+            export RUN_ENVOY_LAUNCHED=1
+            exec "${ENVOY_NETNS_LAUNCH:-envoy-netns-launch}" --inh-caps +sys_admin --ambient-caps +sys_admin -- sh "$0" "$@"
+          fi
+          eff=$(sed -n 's/^CapEff:[[:space:]]*//p' "${PROC_DIR:-/proc}/self/status")
+          case "$eff" in '' | *[!0-9a-fA-F]*) eff=0 ;; esac
+          if [ $((0x$eff & 0x200000)) = 0 ]; then
+            echo "run-envoy: SANDBOX_GATEWAY_NETNS_UPSTREAM=true, but CAP_SYS_ADMIN is not effective (CapEff $eff); add SYS_ADMIN and allowPrivilegeEscalation: true to the container" >&2
+            exit 1
+          fi
+          ;;
+        false) ;;
+        *)
+          echo "run-envoy: SANDBOX_GATEWAY_NETNS_UPSTREAM '$netns' is neither true nor false" >&2
+          exit 1
+          ;;
+        esac
 
         cg=${CGROUP_DIR:-/sys/fs/cgroup}
         limit=
@@ -236,23 +293,14 @@ matches the snapshot:
           exit 1
         fi
 
-        case "${SANDBOX_GATEWAY_NETNS_UPSTREAM:-false}" in
-        true) bin=${ENVOY_NETNS_BIN:-envoy-netns} ;;
-        false) bin=${ENVOY_BIN:-envoy} ;;
-        *)
-          echo "run-envoy: SANDBOX_GATEWAY_NETNS_UPSTREAM '$SANDBOX_GATEWAY_NETNS_UPSTREAM' is neither true nor false" >&2
-          exit 1
-          ;;
-        esac
-
         out=${ENVOY_RENDERED:-/run/sandbox-gateway/envoy.yaml}
         sed "s/^\( *max_heap_size_bytes:\) [0-9]*\(.*\)$/\1 $heap\2/" "${ENVOY_BOOTSTRAP:-/etc/envoy/envoy.yaml}" >"$out"
         if ! grep -Eq "max_heap_size_bytes: $heap( |$)" "$out"; then
           echo "run-envoy: the bootstrap has no max_heap_size_bytes" >&2
           exit 1
         fi
-        echo "run-envoy: heap limit $heap bytes (memory limit ${limit:-none}), $bin" >&2
-        exec "$bin" -c "$out" --disable-hot-restart "$@"
+        echo "run-envoy: heap limit $heap bytes (memory limit ${limit:-none}), netns upstream $netns" >&2
+        exec "${ENVOY_BIN:-envoy}" -c "$out" --disable-hot-restart "$@"
     kind: ConfigMap
     metadata:
       annotations: null
@@ -296,7 +344,7 @@ matches the snapshot:
       template:
         metadata:
           annotations:
-            checksum/envoy-config: f45988e0cfe2995838b1d4e1170a7b824b6930a45ebb60dfe285ee49ea15b6ab
+            checksum/envoy-config: 7e6dcd9292a70d8b50e151f0f5fbfd3c21cde21df587714cd78c8a75ccc0a63c
           labels:
             app: sandbox-gateway
             app.kubernetes.io/component: sandbox-gateway

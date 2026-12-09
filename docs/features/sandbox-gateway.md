@@ -146,11 +146,13 @@ destinations see the pod's address and the pod's NetworkPolicies apply to what t
 forwards. It needs sandbox-gateway and node-agent images with the netns links
 (sandbox-gateway#45, node-agent#1262). With it on, the chart sets together:
 
-- node controller: `-netns-upstream` and `-netns-link-dir=/run/kubescape-sandbox/netns`;
-- Envoy: `SANDBOX_GATEWAY_NETNS_UPSTREAM=true` (`run-envoy.sh` then runs `envoy-netns`, the
-  copy with `CAP_SYS_ADMIN` as a file capability), `capabilities: {drop: [ALL], add: [SYS_ADMIN]}`
-  and `allowPrivilegeEscalation: true` (file capabilities are not applied under
-  no-new-privileges), still uid 101; hostPath mounts of `/var/run/netns` and the link
+- node controller: `--netns-upstream` and `--netns-link-dir=/run/kubescape-sandbox/netns`;
+- Envoy: `SANDBOX_GATEWAY_NETNS_UPSTREAM=true` (`run-envoy.sh` then starts plain `envoy`
+  through `envoy-netns-launch`, a `setpriv` wrapper that raises `CAP_SYS_ADMIN` to ambient and
+  refuses to go on if it is not effective), `capabilities: {drop: [ALL], add: [SYS_ADMIN]}` and
+  `allowPrivilegeEscalation: true` (the launcher needs it), still uid 101; the custom gateway
+  Envoy image (with `envoy-netns-launch`) is required, so rendering fails with the stock
+  `envoyproxy/envoy` image; hostPath mounts of `/var/run/netns` and the link
   directory, both read-only with `mountPropagation: HostToContainer`;
 - node-agent: `sandboxPolicyGatewayNetnsUpstream: true`, `sandboxPolicyGatewayNetnsLinkDir`, and
   the link directory mounted read-write as a plain hostPath; its privilege settings are
@@ -165,7 +167,8 @@ forwards. It needs sandbox-gateway and node-agent images with the netns links
 
 Cilium: a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing
 `toEntities: [host]` on the gateway `listenerPort`, since the redirect goes to the node
-address. Sandboxed pods should hold `NET_RAW`.
+address. Sandboxed pods should drop `NET_RAW`: on CNIs without source-IP anti-spoofing, a pod holding it
+could spoof a neighbour's IP and get its network namespace.
 
 ## Operator
 

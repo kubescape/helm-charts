@@ -501,7 +501,7 @@ tests:
       pattern: '- name: access_log\n(.*\n)*?\s+typed_extension_protocol_options: \*h2_only\n(.*\n)*?.*pipe: \{ path: /run/kubescape-sandbox/access-log\.sock \}'
   - matchRegex:
       path: data["run-envoy.sh"]
-      pattern: 'exec "\$bin" -c "\$out" --disable-hot-restart "\$@"'
+      pattern: 'exec "\$\{ENVOY_BIN:-envoy\}" -c "\$out" --disable-hot-restart "\$@"'
 - it: fails without an Envoy memory limit
   template: sandbox-gateway/daemonset.yaml
   set:
@@ -610,7 +610,7 @@ tests:
   template: sandbox-gateway/daemonset.yaml
   asserts:
   - notExists:
-      path: spec.template.spec.containers[?(@.name == "envoy")].capabilities.add
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext.capabilities.add
   - equal:
       path: spec.template.spec.containers[?(@.name == "envoy")].securityContext
       value:
@@ -627,7 +627,7 @@ tests:
         value: "true"
   - notContains:
       path: spec.template.spec.containers[?(@.name == "node-controller")].args
-      content: -netns-upstream
+      content: --netns-upstream
   - notContains:
       path: spec.template.spec.volumes
       content:
@@ -639,6 +639,7 @@ tests:
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
   - equal:
       path: spec.template.spec.containers[?(@.name == "envoy")].securityContext
@@ -662,17 +663,19 @@ tests:
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
   - contains:
       path: spec.template.spec.containers[?(@.name == "node-controller")].args
-      content: -netns-upstream
+      content: --netns-upstream
   - contains:
       path: spec.template.spec.containers[?(@.name == "node-controller")].args
-      content: -netns-link-dir=/run/kubescape-sandbox/netns
+      content: --netns-link-dir=/run/kubescape-sandbox/netns
 - it: with netnsUpstream, Envoy mounts /var/run/netns and the link directory read-only with HostToContainer
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
   - contains:
       path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts
@@ -702,13 +705,20 @@ tests:
         hostPath:
           path: /run/kubescape-sandbox/netns
           type: DirectoryOrCreate
-- it: ships a run-envoy.sh that passes --disable-hot-restart and picks envoy-netns
+- it: ships a run-envoy.sh that passes --disable-hot-restart and starts Envoy through envoy-netns-launch
   template: sandbox-gateway/configmap.yaml
   documentIndex: 0
   asserts:
   - matchRegex:
       path: data["run-envoy.sh"]
-      pattern: 'exec "\$bin" -c "\$out" --disable-hot-restart'
+      pattern: 'exec "\$\{ENVOY_BIN:-envoy\}" -c "\$out" --disable-hot-restart'
   - matchRegex:
       path: data["run-envoy.sh"]
-      pattern: 'SANDBOX_GATEWAY_NETNS_UPSTREAM'
+      pattern: 'envoy-netns-launch'
+- it: netnsUpstream refuses the stock Envoy image
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+  asserts:
+  - failedTemplate:
+      errorPattern: requires sandboxGateway.envoy.image to be the custom gateway Envoy image
