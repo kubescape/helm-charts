@@ -246,3 +246,59 @@ tests:
   - notMatchRegex:
       path: data["config.json"]
       pattern: sandboxPolicyGateway
+- it: writes no netns keys by default
+  template: node-agent/configmap.yaml
+  asserts:
+  - notMatchRegex:
+      path: data["config.json"]
+      pattern: sandboxPolicyGatewayNetns
+- it: with netnsUpstream, writes the netns keys
+  template: node-agent/configmap.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"sandboxPolicyGatewayNetnsUpstream": true,\s*"sandboxPolicyGatewayNetnsLinkDir": "/run/kubescape-sandbox/netns",'
+- it: with netnsUpstream off, node-agent keeps its privilege setting and has no link mount
+  template: node-agent/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.privileged
+      value: false
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+      content:
+        name: sandbox-gateway-netns-links
+        mountPath: /run/kubescape-sandbox/netns
+        mountPropagation: Bidirectional
+- it: with netnsUpstream, node-agent is privileged and mounts the link directory Bidirectional
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.privileged
+      value: true
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+      content:
+        name: sandbox-gateway-netns-links
+        mountPath: /run/kubescape-sandbox/netns
+        mountPropagation: Bidirectional
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: sandbox-gateway-netns-links
+        hostPath:
+          path: /run/kubescape-sandbox/netns
+          type: DirectoryOrCreate
+- it: netnsUpstream does nothing with the gateway disabled
+  template: node-agent/daemonset.yaml
+  set:
+    capabilities.sandboxGateway: disable
+    sandboxGateway.netnsUpstream.enabled: true
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.privileged
+      value: false

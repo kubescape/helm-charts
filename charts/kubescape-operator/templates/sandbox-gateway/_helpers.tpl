@@ -2,6 +2,16 @@
 {{- if eq .Values.capabilities.sandboxGateway "enable" }}true{{- end }}
 {{- end }}
 
+{{/* Per-pod netns upstream: only with the gateway on and sandboxGateway.netnsUpstream.enabled. */}}
+{{- define "sandboxGateway.netnsUpstream" -}}
+{{- if and (include "sandboxGateway.enabled" .) (dig "netnsUpstream" "enabled" false .Values.sandboxGateway) }}true{{- end }}
+{{- end }}
+
+{{/* Directory of <pod IP> links to the pods' network namespaces; node-agent writes it, the gateway reads it. */}}
+{{- define "sandboxGateway.netnsLinkDir" -}}
+/run/kubescape-sandbox/netns
+{{- end }}
+
 {{/* The operator's trust ConfigMap; node-agent and the operator use this fixed name. */}}
 {{- define "sandboxGateway.trustConfigMap" -}}
 sandbox-gateway-trust

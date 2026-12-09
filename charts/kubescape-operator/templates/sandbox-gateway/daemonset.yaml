@@ -4,6 +4,7 @@
 {{- $components := fromYaml (include "components" .) }}
 {{- $drain := include "sandboxGateway.drainSeconds" . | int }}
 {{- $capture := $gw.captureConfig.reportReceiverUrl }}
+{{- $netns := include "sandboxGateway.netnsUpstream" . }}
 {{- $labels := dict "Chart" .Chart "Release" .Release "Values" .Values "app" $gw.name "tier" .Values.global.namespaceTier }}
 apiVersion: apps/v1
 kind: DaemonSet
@@ -107,11 +108,10 @@ spec:
           imagePullPolicy: {{ $gw.envoy.image.pullPolicy }}
           # Sets the heap limit from the memory limit, writes the bootstrap to /run/sandbox-gateway and execs Envoy.
           command: ["sh", "/etc/envoy/run-envoy.sh"]
-          # Hot restart binds an abstract socket per base id, which two generations share on the host network.
+          # run-envoy.sh adds --disable-hot-restart: its abstract socket per base id would clash on the host network.
           args:
             - --service-node
             - $(NODE_NAME)
-            - --disable-hot-restart
             - --drain-time-s
             - {{ $drain | quote }}
             - --drain-strategy
@@ -121,13 +121,26 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            {{- if $netns }}
+            # run-envoy.sh runs envoy-netns, the copy with CAP_SYS_ADMIN as a file capability.
+            - name: SANDBOX_GATEWAY_NETNS_UPSTREAM
+              value: "true"
+            {{- end }}
           securityContext:
             runAsUser: 101
             runAsGroup: 101
+            {{- if $netns }}
+            # File capabilities are not applied under no-new-privileges.
+            allowPrivilegeEscalation: true
+            {{- else }}
             allowPrivilegeEscalation: false
+            {{- end }}
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+              {{- if $netns }}
+              add: ["SYS_ADMIN"]
+              {{- end }}
           # This pod's own Envoy over its admin socket: an HTTP probe of the node port may reach the other generation.
           readinessProbe:
             exec:
@@ -154,6 +167,17 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if $netns }}
+            # The named network namespaces and node-agent's links to them; bind-mount links need HostToContainer.
+            - name: netns
+              mountPath: /var/run/netns
+              readOnly: true
+              mountPropagation: HostToContainer
+            - name: netns-links
+              mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
+              readOnly: true
+              mountPropagation: HostToContainer
+            {{- end }}
         - name: node-controller
           image: "{{ $gw.nodeController.image.repository }}:{{ $gw.nodeController.image.tag }}"
           imagePullPolicy: {{ $gw.nodeController.image.pullPolicy }}
@@ -166,6 +190,10 @@ spec:
             - --leaf-ttl={{ $gw.leafTTL }}
             - --listener-port={{ $gw.listenerPort }}
             - --health-port={{ $gw.healthPort }}
+            {{- if $netns }}
+            - -netns-upstream
+            - -netns-link-dir={{ include "sandboxGateway.netnsLinkDir" . }}
+            {{- end }}
             {{- if $capture }}
             - --report-receiver-url={{ $capture }}
             - --capture-config-interval={{ $gw.captureConfig.interval }}
@@ -290,6 +318,16 @@ spec:
           hostPath:
             path: /sys/fs/bpf
             type: Directory
+        {{- if $netns }}
+        - name: netns
+          hostPath:
+            path: /var/run/netns
+            type: DirectoryOrCreate
+        - name: netns-links
+          hostPath:
+            path: {{ include "sandboxGateway.netnsLinkDir" . }}
+            type: DirectoryOrCreate
+        {{- end }}
         # Envoy's admin socket and rendered bootstrap: private to this pod, never in the shared directory.
         - name: admin
           emptyDir: {}

@@ -9,9 +9,13 @@
 #   ENVOY_BOOTSTRAP       the bootstrap (default /etc/envoy/envoy.yaml)
 #   ENVOY_RENDERED        where the bootstrap with the limit is written (default
 #                         /run/sandbox-gateway/envoy.yaml)
+#   SANDBOX_GATEWAY_NETNS_UPSTREAM  true runs envoy-netns, the copy with CAP_SYS_ADMIN as a file
+#                         capability, for the node controller's -netns-upstream; the container
+#                         must then add SYS_ADMIN. Unset or false runs envoy, which needs none.
 #
 # With neither a memory limit nor ENVOY_MAX_HEAP_BYTES, Envoy does not start. Arguments are
-# passed to Envoy.
+# passed to Envoy. Hot restart is off: on the host network its socket would clash with
+# another Envoy's on the node, such as cilium-envoy's.
 set -eu
 
 cg=${CGROUP_DIR:-/sys/fs/cgroup}
@@ -54,11 +58,20 @@ if [ -n "$limit" ] && [ "$heap" -ge "$limit" ]; then
   exit 1
 fi
 
+case "${SANDBOX_GATEWAY_NETNS_UPSTREAM:-false}" in
+true) bin=${ENVOY_NETNS_BIN:-envoy-netns} ;;
+false) bin=${ENVOY_BIN:-envoy} ;;
+*)
+  echo "run-envoy: SANDBOX_GATEWAY_NETNS_UPSTREAM '$SANDBOX_GATEWAY_NETNS_UPSTREAM' is neither true nor false" >&2
+  exit 1
+  ;;
+esac
+
 out=${ENVOY_RENDERED:-/run/sandbox-gateway/envoy.yaml}
 sed "s/^\( *max_heap_size_bytes:\) [0-9]*\(.*\)$/\1 $heap\2/" "${ENVOY_BOOTSTRAP:-/etc/envoy/envoy.yaml}" >"$out"
 if ! grep -Eq "max_heap_size_bytes: $heap( |$)" "$out"; then
   echo "run-envoy: the bootstrap has no max_heap_size_bytes" >&2
   exit 1
 fi
-echo "run-envoy: heap limit $heap bytes (memory limit ${limit:-none})" >&2
-exec "${ENVOY_BIN:-envoy}" -c "$out" "$@"
+echo "run-envoy: heap limit $heap bytes (memory limit ${limit:-none}), $bin" >&2
+exec "$bin" -c "$out" --disable-hot-restart "$@"

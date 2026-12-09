@@ -974,6 +974,14 @@ sandboxGateway:
     # Extra ranges the gateway pods may not reach (sandboxPolicyGatewayProxyDeniedCIDRs).
     deniedCIDRs: []
 
+  # Open every upstream connection inside the source pod's network namespace, so the pod's address and NetworkPolicies apply to what the gateway forwards.
+  # Needs sandbox-gateway and node-agent images with the netns links. Grants the Envoy container SYS_ADMIN (and allowPrivilegeEscalation, for its file capability),
+  # mounts /var/run/netns and the link directory (/run/kubescape-sandbox/netns), and makes node-agent privileged (Bidirectional propagation of the link directory).
+  # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort. Sandboxed pods should also hold NET_RAW.
+  netnsUpstream:
+    # -- see above
+    enabled: false
+
   envoy:
     image:
       repository: envoyproxy/envoy

@@ -138,6 +138,32 @@ exported record, and sheds inference requests past `sandboxGateway.maxPodRequest
 flight per pod or `sandboxGateway.maxNodeRequests` (1024) on the node with the provider's own
 overload error.
 
+### Upstream from the pod's network namespace
+
+`sandboxGateway.netnsUpstream.enabled` (off by default; with it off nothing renders differently)
+makes Envoy open every upstream connection inside the source pod's network namespace, so
+destinations see the pod's address and the pod's NetworkPolicies apply to what the gateway
+forwards. It needs sandbox-gateway and node-agent images with the netns links
+(sandbox-gateway#45, node-agent#1262). With it on, the chart sets together:
+
+- node controller: `-netns-upstream` and `-netns-link-dir=/run/kubescape-sandbox/netns`;
+- Envoy: `SANDBOX_GATEWAY_NETNS_UPSTREAM=true` (`run-envoy.sh` then runs `envoy-netns`, the
+  copy with `CAP_SYS_ADMIN` as a file capability), `capabilities: {drop: [ALL], add: [SYS_ADMIN]}`
+  and `allowPrivilegeEscalation: true` (file capabilities are not applied under
+  no-new-privileges), still uid 101; hostPath mounts of `/var/run/netns` and the link
+  directory, both read-only with `mountPropagation: HostToContainer`;
+- node-agent: `sandboxPolicyGatewayNetnsUpstream: true`, `sandboxPolicyGatewayNetnsLinkDir`, and
+  the link directory mounted read-write with `Bidirectional` propagation, so a bind-mount link
+  reaches the gateway. `Bidirectional` requires a privileged container, so the node-agent
+  container is privileged with this on. node-agent reads `/var/run/netns` through its `/host`
+  mount, so that needs no mount of its own.
+
+`run-envoy.sh` always passes `--disable-hot-restart`, so the chart does not pass it again.
+
+Cilium: a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing
+`toEntities: [host]` on the gateway `listenerPort`, since the redirect goes to the node
+address. Sandboxed pods should hold `NET_RAW`.
+
 ## Operator
 
 When the capability is on, the operator gets:
