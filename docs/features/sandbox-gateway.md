@@ -148,8 +148,8 @@ forwards. It needs sandbox-gateway and node-agent images with the netns links
 
 - node controller: `--netns-upstream` and `--netns-link-dir=/run/kubescape-sandbox/netns`;
 - Envoy: `SANDBOX_GATEWAY_NETNS_UPSTREAM=true` (`run-envoy.sh` then starts plain `envoy`
-  through `envoy-netns-launch`, a `setpriv` wrapper that raises `CAP_SYS_ADMIN` to ambient and
-  refuses to go on if it is not effective), `capabilities: {drop: [ALL], add: [SYS_ADMIN]}` and
+  through `envoy-netns-launch`, a static launcher that raises `CAP_SYS_ADMIN` to ambient and
+  execs `/usr/local/bin/envoy`, or refuses to), `capabilities: {drop: [ALL], add: [SYS_ADMIN]}` and
   `allowPrivilegeEscalation: true` (the launcher needs it), still uid 101; the custom gateway
   Envoy image (with `envoy-netns-launch`) is required, so rendering fails with the stock
   `envoyproxy/envoy` image; hostPath mounts of `/var/run/netns` and the link
