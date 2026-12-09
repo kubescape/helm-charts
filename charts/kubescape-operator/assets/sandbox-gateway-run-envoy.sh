@@ -9,10 +9,38 @@
 #   ENVOY_BOOTSTRAP       the bootstrap (default /etc/envoy/envoy.yaml)
 #   ENVOY_RENDERED        where the bootstrap with the limit is written (default
 #                         /run/sandbox-gateway/envoy.yaml)
+#   SANDBOX_GATEWAY_NETNS_UPSTREAM  true runs Envoy with CAP_SYS_ADMIN, for the node
+#                         controller's -netns-upstream: envoy-netns-launch raises it to ambient
+#                         and this script refuses to go on unless it is effective. The container
+#                         must add SYS_ADMIN and allow privilege escalation. Unset or false runs
+#                         envoy with no capability, as before.
 #
 # With neither a memory limit nor ENVOY_MAX_HEAP_BYTES, Envoy does not start. Arguments are
-# passed to Envoy.
+# passed to Envoy. Hot restart is off: on the host network its socket would clash with
+# another Envoy's on the node, such as cilium-envoy's.
 set -eu
+
+netns=${SANDBOX_GATEWAY_NETNS_UPSTREAM:-false}
+case "$netns" in
+true)
+  # First pass: back in here through the launcher, with SYS_ADMIN ambient.
+  if [ -z "${RUN_ENVOY_LAUNCHED:-}" ]; then
+    export RUN_ENVOY_LAUNCHED=1
+    exec "${ENVOY_NETNS_LAUNCH:-envoy-netns-launch}" --inh-caps +sys_admin --ambient-caps +sys_admin -- sh "$0" "$@"
+  fi
+  eff=$(sed -n 's/^CapEff:[[:space:]]*//p' "${PROC_DIR:-/proc}/self/status")
+  case "$eff" in '' | *[!0-9a-fA-F]*) eff=0 ;; esac
+  if [ $((0x$eff & 0x200000)) = 0 ]; then
+    echo "run-envoy: SANDBOX_GATEWAY_NETNS_UPSTREAM=true, but CAP_SYS_ADMIN is not effective (CapEff $eff); add SYS_ADMIN and allowPrivilegeEscalation: true to the container" >&2
+    exit 1
+  fi
+  ;;
+false) ;;
+*)
+  echo "run-envoy: SANDBOX_GATEWAY_NETNS_UPSTREAM '$netns' is neither true nor false" >&2
+  exit 1
+  ;;
+esac
 
 cg=${CGROUP_DIR:-/sys/fs/cgroup}
 limit=
@@ -60,5 +88,5 @@ if ! grep -Eq "max_heap_size_bytes: $heap( |$)" "$out"; then
   echo "run-envoy: the bootstrap has no max_heap_size_bytes" >&2
   exit 1
 fi
-echo "run-envoy: heap limit $heap bytes (memory limit ${limit:-none})" >&2
-exec "${ENVOY_BIN:-envoy}" -c "$out" "$@"
+echo "run-envoy: heap limit $heap bytes (memory limit ${limit:-none}), netns upstream $netns" >&2
+exec "${ENVOY_BIN:-envoy}" -c "$out" --disable-hot-restart "$@"

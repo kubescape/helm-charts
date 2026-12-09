@@ -138,6 +138,38 @@ exported record, and sheds inference requests past `sandboxGateway.maxPodRequest
 flight per pod or `sandboxGateway.maxNodeRequests` (1024) on the node with the provider's own
 overload error.
 
+### Upstream from the pod's network namespace
+
+`sandboxGateway.netnsUpstream.enabled` (off by default; with it off nothing renders differently)
+makes Envoy open every upstream connection inside the source pod's network namespace, so
+destinations see the pod's address and the pod's NetworkPolicies apply to what the gateway
+forwards. It needs sandbox-gateway and node-agent images with the netns links
+(sandbox-gateway#45, node-agent#1262). With it on, the chart sets together:
+
+- node controller: `--netns-upstream` and `--netns-link-dir=/run/kubescape-sandbox/netns`;
+- Envoy: `SANDBOX_GATEWAY_NETNS_UPSTREAM=true` (`run-envoy.sh` then starts plain `envoy`
+  through `envoy-netns-launch`, a `setpriv` wrapper that raises `CAP_SYS_ADMIN` to ambient and
+  refuses to go on if it is not effective), `capabilities: {drop: [ALL], add: [SYS_ADMIN]}` and
+  `allowPrivilegeEscalation: true` (the launcher needs it), still uid 101; the custom gateway
+  Envoy image (with `envoy-netns-launch`) is required, so rendering fails with the stock
+  `envoyproxy/envoy` image; hostPath mounts of `/var/run/netns` and the link
+  directory, both read-only with `mountPropagation: HostToContainer`;
+- node-agent: `sandboxPolicyGatewayNetnsUpstream: true`, `sandboxPolicyGatewayNetnsLinkDir`, and
+  the link directory mounted read-write as a plain hostPath; its privilege settings are
+  untouched. Symlink links reach the gateway without mount propagation (containerd and CRI-O
+  create named namespaces). node-agent's bind-mount fallback, for runtimes without named
+  namespaces, needs `Bidirectional` propagation, which the chart does not set: it is not
+  supported and fails closed (the gateway sees an empty file and refuses the connection).
+  node-agent reads `/var/run/netns` through its `/host`
+  mount, so that needs no mount of its own.
+
+`run-envoy.sh` always passes `--disable-hot-restart`, so the chart does not pass it again.
+
+Cilium: a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing
+`toEntities: [host]` on the gateway `listenerPort`, since the redirect goes to the node
+address. Sandboxed pods should drop `NET_RAW`: on CNIs without source-IP anti-spoofing, a pod holding it
+could spoof a neighbour's IP and get its network namespace.
+
 ## Operator
 
 When the capability is on, the operator gets:

@@ -159,6 +159,11 @@ Parameters:
 {{ list $mount | toYaml | trim }}
 {{- end }}
 {{- end }}
+{{- if include "sandboxGateway.netnsUpstream" . }}
+{{- /* Symlink links need no propagation. /var/run/netns is read through /host. */}}
+- name: sandbox-gateway-netns-links
+  mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
+{{- end }}
 {{- include "fenceSelector.volumeMounts" . }}
 {{- if .components.sbomScanner.enabled }}
 - name: sbom-comm
@@ -391,6 +396,12 @@ Parameters:
     items:
     - key: namespaceFilters.json
       path: namespaceFilters.json
+{{- end }}
+{{- if include "sandboxGateway.netnsUpstream" . }}
+- name: sandbox-gateway-netns-links
+  hostPath:
+    path: {{ include "sandboxGateway.netnsLinkDir" . }}
+    type: DirectoryOrCreate
 {{- end }}
 {{- include "fenceSelector.volumes" . }}
 {{- if .Values.nodeAgent.volumes }}

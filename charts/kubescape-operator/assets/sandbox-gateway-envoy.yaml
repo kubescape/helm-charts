@@ -105,12 +105,12 @@ static_resources:
     type: ORIGINAL_DST
     lb_policy: CLUSTER_PROVIDED
     connect_timeout: 5s
-    typed_extension_protocol_options:
+    typed_extension_protocol_options: &upstream_tls_http
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
         upstream_http_protocol_options: { auto_sni: true, auto_san_validation: true }
         auto_config: { http2_protocol_options: {}, http_protocol_options: {} }
-    transport_socket:
+    transport_socket: &upstream_tls
       name: envoy.transport_sockets.tls
       typed_config:
         "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
@@ -126,6 +126,39 @@ static_resources:
     type: ORIGINAL_DST
     lb_policy: CLUSTER_PROVIDED
     connect_timeout: 5s
+
+  # orig_dst_tls and orig_dst, but each connection is opened in the source pod's network
+  # namespace, so the destination sees the pod's address and the pod's network policies
+  # apply. The node controller's chains use these with -netns-upstream, and every one of
+  # them sets the namespace path (a link node-agent writes) in filter state: without it
+  # Envoy would connect from the node's namespace. A path Envoy cannot open fails the
+  # connection; it never falls back to the node's namespace. Pools are per
+  # downstream connection, so no pod ever gets another pod's upstream connection, and
+  # keepalive closes a connection stuck in a deleted pod's namespace in about 20 s.
+  - name: orig_dst_tls_netns
+    type: ORIGINAL_DST
+    lb_policy: CLUSTER_PROVIDED
+    connect_timeout: 5s
+    typed_extension_protocol_options: *upstream_tls_http
+    transport_socket: *upstream_tls
+    connection_pool_per_downstream_connection: true
+    upstream_connection_options: &netns_keepalive
+      tcp_keepalive: { keepalive_time: 10, keepalive_interval: 5, keepalive_probes: 2 }
+    upstream_bind_config: &netns_bind
+      source_address: { address: 0.0.0.0, port_value: 0 }
+      extra_source_addresses: [{ address: { address: "::", port_value: 0 } }]
+      local_address_selector:
+        name: envoy.upstream.local_address_selector.filter_state_override
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.local_address_selectors.filter_state_override.v3.Config
+
+  - name: orig_dst_netns
+    type: ORIGINAL_DST
+    lb_policy: CLUSTER_PROVIDED
+    connect_timeout: 5s
+    connection_pool_per_downstream_connection: true
+    upstream_connection_options: *netns_keepalive
+    upstream_bind_config: *netns_bind
 
   # The node controller: the ADS stream.
   - name: xds
