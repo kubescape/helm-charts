@@ -153,9 +153,12 @@ forwards. It needs sandbox-gateway and node-agent images with the netns links
   no-new-privileges), still uid 101; hostPath mounts of `/var/run/netns` and the link
   directory, both read-only with `mountPropagation: HostToContainer`;
 - node-agent: `sandboxPolicyGatewayNetnsUpstream: true`, `sandboxPolicyGatewayNetnsLinkDir`, and
-  the link directory mounted read-write with `Bidirectional` propagation, so a bind-mount link
-  reaches the gateway. `Bidirectional` requires a privileged container, so the node-agent
-  container is privileged with this on. node-agent reads `/var/run/netns` through its `/host`
+  the link directory mounted read-write as a plain hostPath; its privilege settings are
+  untouched. Symlink links reach the gateway without mount propagation (containerd and CRI-O
+  create named namespaces). node-agent's bind-mount fallback, for runtimes without named
+  namespaces, needs `Bidirectional` propagation, which the chart does not set: it is not
+  supported and fails closed (the gateway sees an empty file and refuses the connection).
+  node-agent reads `/var/run/netns` through its `/host`
   mount, so that needs no mount of its own.
 
 `run-envoy.sh` always passes `--disable-hot-restart`, so the chart does not pass it again.

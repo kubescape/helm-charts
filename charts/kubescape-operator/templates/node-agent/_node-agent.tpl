@@ -160,10 +160,9 @@ Parameters:
 {{- end }}
 {{- end }}
 {{- if include "sandboxGateway.netnsUpstream" . }}
-{{- /* Bidirectional: a bind-mount link made here must reach the gateway. /var/run/netns is read through /host. */}}
+{{- /* Symlink links need no propagation. /var/run/netns is read through /host. */}}
 - name: sandbox-gateway-netns-links
   mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
-  mountPropagation: Bidirectional
 {{- end }}
 {{- include "fenceSelector.volumeMounts" . }}
 {{- if .components.sbomScanner.enabled }}
@@ -241,8 +240,7 @@ Parameters:
     {{- include "node-agent.env" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
   securityContext:
     runAsUser: 0
-    {{- /* Bidirectional propagation of the netns link directory requires a privileged container. */}}
-    privileged: {{ or .Values.nodeAgent.privileged (eq (include "sandboxGateway.netnsUpstream" .) "true") }}
+    privileged: {{ .Values.nodeAgent.privileged }}
     capabilities:
       add:
         - SYS_ADMIN

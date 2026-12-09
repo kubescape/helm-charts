@@ -272,20 +272,21 @@ tests:
         name: sandbox-gateway-netns-links
         mountPath: /run/kubescape-sandbox/netns
         mountPropagation: Bidirectional
-- it: with netnsUpstream, node-agent is privileged and mounts the link directory Bidirectional
+- it: with netnsUpstream, node-agent stays unprivileged and mounts the link directory read-write without propagation
   template: node-agent/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
   asserts:
   - equal:
       path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.privileged
-      value: true
+      value: false
   - contains:
       path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
       content:
         name: sandbox-gateway-netns-links
         mountPath: /run/kubescape-sandbox/netns
-        mountPropagation: Bidirectional
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.name == "sandbox-gateway-netns-links")].mountPropagation
   - contains:
       path: spec.template.spec.volumes
       content:

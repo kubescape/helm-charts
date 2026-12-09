@@ -976,7 +976,8 @@ sandboxGateway:
 
   # Open every upstream connection inside the source pod's network namespace, so the pod's address and NetworkPolicies apply to what the gateway forwards.
   # Needs sandbox-gateway and node-agent images with the netns links. Grants the Envoy container SYS_ADMIN (and allowPrivilegeEscalation, for its file capability),
-  # mounts /var/run/netns and the link directory (/run/kubescape-sandbox/netns), and makes node-agent privileged (Bidirectional propagation of the link directory).
+  # mounts /var/run/netns and the link directory (/run/kubescape-sandbox/netns), and mounts the link directory read-write in node-agent (no privilege change).
+  # Only symlink links work (containerd, CRI-O: named netns); node-agent's bind-mount fallback for runtimes without named netns needs Bidirectional propagation, which the chart does not set, and fails closed.
   # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort. Sandboxed pods should also hold NET_RAW.
   netnsUpstream:
     # -- see above
