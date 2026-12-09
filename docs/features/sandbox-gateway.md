@@ -144,7 +144,7 @@ overload error.
 makes Envoy open every upstream connection inside the source pod's network namespace, so
 destinations see the pod's address and the pod's NetworkPolicies apply to what the gateway
 forwards. It needs sandbox-gateway and node-agent images with the netns links
-(sandbox-gateway#45, node-agent#1262). With it on, the chart sets together:
+(sandbox-gateway#46 or later, which ships the static `envoy-netns-launch`, and node-agent#1262). An image built from the short-lived #45 setpriv wrapper was never released and does not start with this chart. With it on, the chart sets together:
 
 - node controller: `--netns-upstream` and `--netns-link-dir=/run/kubescape-sandbox/netns`;
 - Envoy: `SANDBOX_GATEWAY_NETNS_UPSTREAM=true` (`run-envoy.sh` then starts plain `envoy`
