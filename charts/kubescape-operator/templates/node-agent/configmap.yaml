@@ -11,10 +11,15 @@
 {{- end }}
 {{- end }}
 {{- $dnsRuleForwarding := default dict .Values.nodeAgent.config.dnsRuleForwarding }}
-{{- $dnsRuleForwardingEnabled := default false $dnsRuleForwarding.enabled }}
-{{- $dnsExcludedSuffixes := default (list) $dnsRuleForwarding.excludedSuffixes }}
-{{- if not (kindIs "bool" $dnsRuleForwardingEnabled) }}
+{{- $dnsRuleForwardingEnabled := $dnsRuleForwarding.enabled }}
+{{- if kindIs "invalid" $dnsRuleForwardingEnabled }}
+{{- $dnsRuleForwardingEnabled = false }}
+{{- else if not (kindIs "bool" $dnsRuleForwardingEnabled) }}
 {{- fail "nodeAgent.config.dnsRuleForwarding.enabled must be a boolean" }}
+{{- end }}
+{{- $dnsExcludedSuffixes := $dnsRuleForwarding.excludedSuffixes }}
+{{- if kindIs "invalid" $dnsExcludedSuffixes }}
+{{- $dnsExcludedSuffixes = list }}
 {{- end }}
 {{- if $dnsRuleForwardingEnabled }}
 {{- /* forwarded DNS queries reach the rule manager only, so they need runtime detection and the DNS tracer */}}
