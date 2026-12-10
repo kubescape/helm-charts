@@ -53,7 +53,7 @@ tests:
       - failedTemplate:
           errorMessage: "operator.admissionWebhooks.clientAuth.enabled=true requires an operator image that reads ADMISSION_CLIENT_CA_FILE and enforces client-certificate verification. No released operator image supports this yet (kubescape/operator#522 is not merged), and the chart's default operator.image.tag does not read the variable — enabling mTLS with it would leave the webhook unauthenticated while appearing secure. Build the operator from kubescape/operator#522 (or a later release that includes it), set operator.image.tag to that build, and set operator.admissionWebhooks.clientAuth.operatorSupportsClientCA=true to confirm the deployed image enforces client authentication. See docs/features/admission-webhook-mtls.md."
 
-  # 3. mTLS enabled + default image (v0.2.240) + attestation true: STILL fails
+  # 3. mTLS enabled + default image (v0.2.279) + attestation true: STILL fails
   #    (a released version <= the known-incompatible boundary is rejected even when attested).
   - it: fails when mTLS is enabled on the default image even with attestation
     template: operator/deployment.yaml
@@ -66,7 +66,7 @@ tests:
       operator.admissionWebhooks.clientAuth.operatorSupportsClientCA: true
     asserts:
       - failedTemplate:
-          errorPattern: 'operator\.image\.tag="v0\.2\.240".*every released operator version up to and including v0\.2\.240 is verified NOT to read ADMISSION_CLIENT_CA_FILE'
+          errorPattern: 'operator\.image\.tag="v0\.2\.279".*every released operator version up to and including v0\.2\.279 is verified NOT to read ADMISSION_CLIENT_CA_FILE'
 
   # 3b. An older known-incompatible release v0.2.224 + attestation true: also fails
   #     (demonstrates the gate is not limited to the stock default tag).
@@ -82,9 +82,9 @@ tests:
       operator.admissionWebhooks.clientAuth.operatorSupportsClientCA: true
     asserts:
       - failedTemplate:
-          errorPattern: 'operator\.image\.tag="v0\.2\.224".*every released operator version up to and including v0\.2\.240 is verified NOT to read ADMISSION_CLIENT_CA_FILE'
+          errorPattern: 'operator\.image\.tag="v0\.2\.224".*every released operator version up to and including v0\.2\.279 is verified NOT to read ADMISSION_CLIENT_CA_FILE'
 
-  # 3b'. A tag between the old (v0.2.224) and current (v0.2.240) boundary:
+  # 3b'. A tag between the old (v0.2.224) and current (v0.2.279) boundary:
   #      rejected. Guards against the boundary going stale again as releases ship.
   - it: rejects a release tag above v0.2.224 but at or below the current boundary
     template: operator/deployment.yaml
@@ -98,7 +98,7 @@ tests:
       operator.admissionWebhooks.clientAuth.operatorSupportsClientCA: true
     asserts:
       - failedTemplate:
-          errorPattern: 'operator\.image\.tag="v0\.2\.225".*every released operator version up to and including v0\.2\.240 is verified NOT to read ADMISSION_CLIENT_CA_FILE'
+          errorPattern: 'operator\.image\.tag="v0\.2\.225".*every released operator version up to and including v0\.2\.279 is verified NOT to read ADMISSION_CLIENT_CA_FILE'
 
   # 3c. SemVer PRERELEASE of a known-incompatible release (v0.2.224-rc1): rejected.
   #     Masterminds semverCompare excludes prereleases from a non-prerelease constraint,
@@ -130,7 +130,7 @@ tests:
       operator.admissionWebhooks.clientAuth.operatorSupportsClientCA: true
     asserts:
       - failedTemplate:
-          errorPattern: 'operator\.image\.tag="v0\.2\.224-beta\.1".*every released operator version up to and including v0\.2\.240'
+          errorPattern: 'operator\.image\.tag="v0\.2\.224-beta\.1".*every released operator version up to and including v0\.2\.279'
 
   # 3e. A prerelease that LOOKS custom but is valid SemVer (v0.2.223-custom): still
   #     version-checked at its base (0.2.223 <= boundary) and rejected — not treated
@@ -149,16 +149,16 @@ tests:
       - failedTemplate:
           errorPattern: 'operator\.image\.tag="v0\.2\.223-custom".*rejected too, at its 0\.2\.223 base version'
 
-  # 3f. A prerelease of a version ABOVE the boundary (v0.2.241-rc1): allowed under
+  # 3f. A prerelease of a version ABOVE the boundary (v0.2.280-rc1): allowed under
   #     attestation — the chart does not claim it is compatible, only stops asserting
-  #     it is incompatible (0.2.241 > 0.2.240).
+  #     it is incompatible (0.2.280 > 0.2.279).
   - it: allows a SemVer prerelease above the known-incompatible boundary under attestation
     template: operator/deployment.yaml
     set:
       unittest: true
       clusterName: kind-kind
       capabilities.admissionController: enable
-      operator.image.tag: v0.2.241-rc1
+      operator.image.tag: v0.2.280-rc1
       operator.admissionWebhooks.clientAuth.enabled: true
       operator.admissionWebhooks.clientAuth.secretName: apiserver-webhook-client-ca
       operator.admissionWebhooks.clientAuth.operatorSupportsClientCA: true
@@ -325,22 +325,22 @@ tests:
       operator.admissionWebhooks.clientAuth.operatorSupportsClientCA: true
     asserts:
       - failedTemplate:
-          errorPattern: 'operator\.image\.tag="v0\.2\.224@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".*every released operator version up to and including v0\.2\.240 is verified NOT to read ADMISSION_CLIENT_CA_FILE.*digest-pinned \(@sha256:\.\.\.\) form of such a version is rejected too, at its 0\.2\.224 base version'
+          errorPattern: 'operator\.image\.tag="v0\.2\.224@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".*every released operator version up to and including v0\.2\.279 is verified NOT to read ADMISSION_CLIENT_CA_FILE.*digest-pinned \(@sha256:\.\.\.\) form of such a version is rejected too, at its 0\.2\.224 base version'
 
-  # 8b. The chart's default release (v0.2.240) pinned by digest: rejected.
+  # 8b. The chart's default release (v0.2.279) pinned by digest: rejected.
   - it: rejects the default release pinned by digest even with attestation
     template: operator/deployment.yaml
     set:
       unittest: true
       clusterName: kind-kind
       capabilities.admissionController: enable
-      operator.image.tag: v0.2.240@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      operator.image.tag: v0.2.279@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       operator.admissionWebhooks.clientAuth.enabled: true
       operator.admissionWebhooks.clientAuth.secretName: apiserver-webhook-client-ca
       operator.admissionWebhooks.clientAuth.operatorSupportsClientCA: true
     asserts:
       - failedTemplate:
-          errorPattern: 'operator\.image\.tag="v0\.2\.240@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".*at its 0\.2\.240 base version'
+          errorPattern: 'operator\.image\.tag="v0\.2\.279@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".*at its 0\.2\.279 base version'
 
   # 8c. SemVer prerelease of a known-incompatible release, pinned by digest: rejected.
   - it: rejects a digest-pinned prerelease of a known-incompatible release
@@ -437,7 +437,7 @@ tests:
       unittest: true
       clusterName: kind-kind
       capabilities.admissionController: enable
-      operator.image.tag: v0.2.241@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      operator.image.tag: v0.2.280@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       operator.admissionWebhooks.clientAuth.enabled: true
       operator.admissionWebhooks.clientAuth.secretName: apiserver-webhook-client-ca
       operator.admissionWebhooks.clientAuth.operatorSupportsClientCA: true
@@ -467,7 +467,7 @@ tests:
       unittest: true
       clusterName: kind-kind
       capabilities.admissionController: enable
-      operator.image.tag: v0.2.241@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      operator.image.tag: v0.2.280@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       operator.admissionWebhooks.clientAuth.enabled: true
       operator.admissionWebhooks.clientAuth.secretName: apiserver-webhook-client-ca
     asserts:
@@ -481,14 +481,14 @@ tests:
       unittest: true
       clusterName: kind-kind
       capabilities.admissionController: enable
-      operator.image.tag: v0.2.241@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      operator.image.tag: v0.2.280@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       operator.admissionWebhooks.clientAuth.enabled: true
       operator.admissionWebhooks.clientAuth.secretName: apiserver-webhook-client-ca
       operator.admissionWebhooks.clientAuth.operatorSupportsClientCA: true
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: "quay.io/kubescape/operator:v0.2.241@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          value: "quay.io/kubescape/operator:v0.2.280@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -628,7 +628,7 @@ tests:
           any: true
       - equal:
           path: spec.template.spec.containers[0].image
-          value: "quay.io/kubescape/operator:v0.2.240"
+          value: "quay.io/kubescape/operator:v0.2.279"
 
   # 16. clientAuth.enabled has no effect while the admission controller is off.
   - it: ignores clientAuth when the admission controller capability is disabled

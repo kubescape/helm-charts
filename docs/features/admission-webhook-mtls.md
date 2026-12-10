@@ -93,7 +93,7 @@ The chart **refuses to render** `clientAuth.enabled: true` unless **both** hold:
 1. `operatorSupportsClientCA: true` — your explicit attestation that the configured image is a
    compatible build.
 2. `operator.image.tag` is **not** a released operator version known not to read
-   `ADMISSION_CLIENT_CA_FILE`. Every released version **up to and including v0.2.240** (the latest release at the time of
+   `ADMISSION_CLIENT_CA_FILE`. Every released version **up to and including v0.2.279** (the latest release at the time of
    writing) is verified to
    lack it, so any **SemVer** tag whose `major.minor.patch` core is at or below that boundary is
    rejected **even when `operatorSupportsClientCA` is `true`**.
@@ -102,16 +102,16 @@ The chart **refuses to render** `clientAuth.enabled: true` unless **both** hold:
    versions: `v0.2.224-rc1`, `v0.2.224-beta.1` and `v0.2.223-custom` are all rejected (checked at
    their `0.2.224` / `0.2.223` base), because a prerelease of a version that lacks the feature also
    lacks it. (A dotted-decimal detail: Masterminds `semverCompare` excludes prereleases from a
-   non-prerelease constraint such as `<= 0.2.240`, which is why the chart compares the core rather
-   than the raw tag.) A prerelease **above** the boundary, such as `v0.2.241-rc1`, is allowed under
-   attestation — `0.2.241 > 0.2.240`, so it is not *known* incompatible.
+   non-prerelease constraint such as `<= 0.2.279`, which is why the chart compares the core rather
+   than the raw tag.) A prerelease **above** the boundary, such as `v0.2.280-rc1`, is allowed under
+   attestation — `0.2.280 > 0.2.279`, so it is not *known* incompatible.
 
    **Genuine non-SemVer tags** — custom/dev builds from kubescape/operator#522, git SHAs, branch
    names — are not version-checked and are governed by the attestation alone. The chart does not
    claim they are compatible; it only stops asserting they are not.
 
    **Digest-pinned tags.** The chart renders the image as `<repository>:<tag>`, so pin a digest by
-   writing it into the tag: `operator.image.tag: v0.2.241@sha256:<digest>`. When mTLS is enabled the
+   writing it into the tag: `operator.image.tag: v0.2.280@sha256:<digest>`. When mTLS is enabled the
    gate splits off the digest and applies the checks above to the tag before `@`, so
    `v0.2.224@sha256:…` and `v0.2.224-rc1@sha256:…` are rejected exactly like `v0.2.224` and
    `v0.2.224-rc1`. A digest pin never makes an image count as compatible: a digest-pinned release
@@ -124,7 +124,7 @@ The chart **refuses to render** `clientAuth.enabled: true` unless **both** hold:
    rendered exactly as you set it, never rewritten. With mTLS disabled none of this validation
    runs, and the image renders as before.
 
-This boundary (`<= v0.2.240`) must be raised as further incompatible releases ship, and replaced by a
+This boundary (`<= v0.2.279`) must be raised as further incompatible releases ship, and replaced by a
 minimum-supported-version check once a release actually reads the variable.
 
 No released operator image supports this at the time of writing (kubescape/operator#522 is not
