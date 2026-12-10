@@ -1,0 +1,437 @@
+suite: Fence retirement (authorized uninstall lift)
+templates:
+  - node-agent/fence-retirement-crd.yaml
+  - node-agent/fence-release-configmap.yaml
+  - node-agent/fence-retirement-hook.yaml
+release:
+  name: fence-fixture
+  namespace: kubescape
+  revision: 3
+set:
+  clusterName: x
+  nodeAgent.sandboxPolicy.enabled: true
+  nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+  nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+  nodeAgent.image.tag: v0.3.395@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+tests:
+  - it: renders nothing by default
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders a cluster-scoped CRD without the keep annotation
+    template: node-agent/fence-retirement-crd.yaml
+    asserts:
+      - isKind:
+          of: CustomResourceDefinition
+      - equal:
+          path: spec.scope
+          value: Cluster
+      - notExists:
+          path: metadata.annotations["helm.sh/resource-policy"]
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].rule
+          value: self == oldSelf
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.nodes.x-kubernetes-list-type
+          value: map
+  - it: writes the release revision and the fence object digest into the dedicated ConfigMap
+    template: node-agent/fence-release-configmap.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: fence-fixture-fence-release
+      - equal:
+          path: data.releaseRevision
+          value: "3"
+      - equal:
+          path: data["fenceObjectSHA256.amd64"]
+          value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+  - it: renders the hook RBAC at weight -10 and the Job at weight 0
+    template: node-agent/fence-retirement-hook.yaml
+    asserts:
+      - hasDocuments:
+          count: 6
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-delete
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-10"
+        documentIndex: 0
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "0"
+        documentIndex: 5
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded,hook-failed
+        documentIndex: 0
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+        documentIndex: 5
+  - it: names the hook ClusterRole with separators no DNS label contains
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - equal:
+          path: metadata.name
+          value: kubescape:fence-fixture:fence-retire-hook
+  - it: runs the hook unprivileged from the node-agent image
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["/usr/bin/node-agent", "fence-retire-hook"]
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.privileged
+          value: false
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 300
+      - equal:
+          path: spec.backoffLimit
+          value: 0
+  - it: refuses the multi-DaemonSet mode
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.multipleDaemonSets.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement cannot be used with nodeAgent.multipleDaemonSets.enabled: the uninstall hook covers only the single node-agent DaemonSet"
+  - it: refuses the autoscaler mode
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement cannot be used with nodeAgent.autoscaler.enabled: the uninstall hook covers only the single node-agent DaemonSet"
+  - it: refuses an image that is not digest-pinned
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.image.tag: v0.3.0
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires a digest-pinned node-agent image: nodeAgent.image.tag must have the form <tag>@sha256:<64 lowercase hex characters>"
+  - it: refuses v0.3.389, the last release with the amd64-only fence
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.image.tag: v0.3.389@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires node-agent v0.3.395 or later (nodeAgent.image.tag v0.3.389): earlier images lack the per-architecture exec restart fence"
+  - it: refuses an old release tag without a v prefix too
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.image.tag: 0.3.310@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires node-agent v0.3.395 or later (nodeAgent.image.tag 0.3.310): earlier images lack the per-architecture exec restart fence"
+  - it: accepts the first release with the fence and later ones
+    template: node-agent/fence-release-configmap.yaml
+    set:
+      nodeAgent.image.tag: v0.4.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts a non-version tag (a custom build; the declared object digest covers it)
+    template: node-agent/fence-release-configmap.yaml
+    set:
+      nodeAgent.image.tag: my-build@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: ignores the deprecated fenceBuild, whatever its value
+    template: node-agent/fence-release-configmap.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceBuild: false
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: refuses a leftover enrollmentConfigMap with a migration hint
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: f3-test-enrollment
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap is no longer supported: node-agent provisions its fence node-locally and the chart no longer mounts the fleet-wide qualification enrollment. Remove the value. On each node provisioned from that enrollment, remove (or archive) the host directory /etc/kubescape/fence-retirement and then reboot, or replace the node: node-local provisioning refuses (fleet-managed) while that directory exists (README, Changing the fence object)"
+  - it: accepts an empty enrollmentConfigMap from an older values file
+    template: node-agent/fence-release-configmap.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enrollmentConfigMap: ""
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: refuses a missing fence object digest map
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: a map from node architecture (amd64, arm64) to the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image for it, for example {amd64: <digest>} (README, Changing the fence object)"
+  - it: refuses a scalar fence object digest (it must be per architecture)
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: a map from node architecture (amd64, arm64) to the SHA-256 (64 lowercase hex characters) of the fence object embedded in nodeAgent.image for it, for example {amd64: <digest>} (README, Changing the fence object)"
+  - it: refuses an unknown architecture
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.riscv64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256: unknown architecture \"riscv64\" (amd64, arm64)"
+  - it: refuses an empty architecture digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64 must be the SHA-256 (64 lowercase hex characters) of the amd64 fence object embedded in nodeAgent.image (README, Changing the fence object)"
+  - it: refuses an uppercase fence object digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64 must be the SHA-256 (64 lowercase hex characters) of the amd64 fence object embedded in nodeAgent.image (README, Changing the fence object)"
+  - it: refuses a short fence object digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: fedcba98
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64 must be the SHA-256 (64 lowercase hex characters) of the amd64 fence object embedded in nodeAgent.image (README, Changing the fence object)"
+  - it: refuses a sha256-prefixed fence object digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64 must be the SHA-256 (64 lowercase hex characters) of the amd64 fence object embedded in nodeAgent.image (README, Changing the fence object)"
+  - it: refuses a Boolean acknowledgeNodeCycling
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: refuses a false acknowledgeNodeCycling
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: refuses a numeric zero acknowledgeNodeCycling
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: refuses a scalar acknowledgeNodeCycling digest (it must be per architecture)
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: refuses an acknowledgeNodeCycling entry that is not a digest
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.amd64: "yes"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: refuses an acknowledgeNodeCycling for an unknown architecture
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling.riscv64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling must be empty or a map from architecture (amd64, arm64) to the new fenceObjectSHA256 of that architecture (64 lowercase hex characters)"
+  - it: accepts an empty acknowledgeNodeCycling string from an older values file
+    template: node-agent/fence-release-configmap.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.acknowledgeNodeCycling: ""
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: grants the hook ServiceAccount the OpenShift nonroot-v2 SCC, never privileged
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      global.openshift.scc.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 7
+      - documentIndex: 6
+        isKind:
+          of: RoleBinding
+      - documentIndex: 6
+        equal:
+          path: metadata.name
+          value: fence-fixture-fence-retire-scc
+      - documentIndex: 6
+        equal:
+          path: metadata.namespace
+          value: kubescape
+      - documentIndex: 6
+        equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: system:openshift:scc:nonroot-v2
+      - documentIndex: 6
+        equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: fence-fixture-fence-retire
+              namespace: kubescape
+      - documentIndex: 6
+        equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-delete
+      - documentIndex: 6
+        equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-10"
+      - documentIndex: 5
+        equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 65532
+  - it: renders no SCC binding without OpenShift SCC support
+    template: node-agent/fence-retirement-hook.yaml
+    asserts:
+      - hasDocuments:
+          count: 6
+      - notEqual:
+          path: kind
+          value: RoleBinding
+        documentIndex: 5
+  - it: renders no hook tolerations by default
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - notExists:
+          path: spec.template.spec.tolerations
+  - it: inherits the node-agent tolerations
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.tolerations:
+        - key: dedicated
+          operator: Equal
+          value: agents
+          effect: NoSchedule
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: dedicated
+              operator: Equal
+              value: agents
+              effect: NoSchedule
+  - it: falls back to the customScheduling tolerations
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      customScheduling.tolerations:
+        - operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - operator: Exists
+  - it: prefers the node-agent tolerations over customScheduling, as the DaemonSet does
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.tolerations:
+        - key: dedicated
+          operator: Exists
+      customScheduling.tolerations:
+        - operator: Exists
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - key: dedicated
+              operator: Exists
+  - it: renders no hook container resources by default
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+  - it: renders the hook container resources from values
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 64Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+  - it: projects the hook token under a fixed volume name with automount off
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: fence-hook-token
+              projected:
+                defaultMode: 292
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 3607
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+                  - downwardAPI:
+                      items:
+                        - path: namespace
+                          fieldRef:
+                            apiVersion: v1
+                            fieldPath: metadata.namespace
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: fence-hook-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: fence-fixture-fence-retire

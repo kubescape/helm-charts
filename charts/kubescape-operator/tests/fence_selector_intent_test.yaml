@@ -1,0 +1,318 @@
+suite: Fence selector-intent consumer (F3 design r2 section 3, amended)
+tests:
+  - it: renders no intent objects by default
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      apiVersions: [batch/v1]
+    set:
+      clusterName: kind-kind
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders no agent env or mounts by default
+    template: node-agent/daemonset.yaml
+    capabilities:
+      apiVersions: [batch/v1]
+    set:
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: fence-selector-store
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_SELECTOR_ROOT_PUBLIC_ED25519
+          any: true
+  - it: rejects a string in the opt-in flag
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      apiVersions: [batch/v1]
+    set:
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.fenceSelector.enabled: "true"
+    asserts:
+      - failedTemplate:
+          errorMessage: fenceSelector.enabled must be a Boolean
+  - it: requires sandbox policy
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      apiVersions: [batch/v1]
+    set:
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.fenceSelector.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: fenceSelector requires sandboxPolicy.enabled
+  - it: rejects a malformed root key
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      apiVersions: [batch/v1]
+    set:
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+      nodeAgent.sandboxPolicy.fenceSelector.enabled: true
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicEd25519: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicSHA256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      nodeAgent.sandboxPolicy.fenceSelector.profileSHA256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      nodeAgent.sandboxPolicy.fenceSelector.enrollmentConfigMap: f3-fixture-enrollment
+    asserts:
+      - failedTemplate:
+          errorMessage: fenceSelector.rootPublicEd25519 must be 64 lowercase hex digits
+  - it: rejects a missing profile digest
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      apiVersions: [batch/v1]
+    set:
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+      nodeAgent.sandboxPolicy.fenceSelector.enabled: true
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicEd25519: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicSHA256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      nodeAgent.sandboxPolicy.fenceSelector.enrollmentConfigMap: f3-fixture-enrollment
+    asserts:
+      - failedTemplate:
+          errorMessage: fenceSelector.profileSHA256 must be 64 lowercase hex digits
+  - it: rejects aliased trust-anchor values
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      apiVersions: [batch/v1]
+    set:
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+      nodeAgent.sandboxPolicy.fenceSelector.enabled: true
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicEd25519: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicSHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      nodeAgent.sandboxPolicy.fenceSelector.profileSHA256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      nodeAgent.sandboxPolicy.fenceSelector.enrollmentConfigMap: f3-fixture-enrollment
+    asserts:
+      - failedTemplate:
+          errorMessage: fenceSelector trust-anchor values must be distinct
+  - it: requires the enrollment ConfigMap
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      apiVersions: [batch/v1]
+    set:
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+      nodeAgent.sandboxPolicy.fenceSelector.enabled: true
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicEd25519: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicSHA256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      nodeAgent.sandboxPolicy.fenceSelector.profileSHA256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    asserts:
+      - failedTemplate:
+          errorMessage: fenceSelector requires the named enrollment ConfigMap
+  - it: renders the CRD, agent status RBAC, writer RBAC and the guard policy
+    template: node-agent/fence-selector-intent.yaml
+    capabilities: &kube130
+      majorVersion: 1
+      minorVersion: 30
+      apiVersions: [batch/v1]
+    release:
+      name: fence-fixture
+      namespace: kubescape
+    set: &enabled
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+      nodeAgent.sandboxPolicy.fenceSelector.enabled: true
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicEd25519: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicSHA256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      nodeAgent.sandboxPolicy.fenceSelector.profileSHA256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      nodeAgent.sandboxPolicy.fenceSelector.enrollmentConfigMap: f3-fixture-enrollment
+    asserts:
+      - hasDocuments:
+          count: 9
+      - documentIndex: 0
+        equal:
+          path: spec.scope
+          value: Cluster
+      - documentIndex: 0
+        equal:
+          path: spec.versions[0].subresources.status
+          value: {}
+      - documentIndex: 0
+        equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.step.minimum
+          value: 2
+      - documentIndex: 0
+        exists:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.commit
+      - documentIndex: 0
+        exists:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.selector
+      - documentIndex: 0
+        exists:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.selectorSHA256
+      - documentIndex: 1
+        equal:
+          path: rules
+          value:
+            - apiGroups: ["kubescape.io"]
+              resources: ["fenceselectorintents"]
+              resourceNames: ["f3-preflight"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: ["kubescape.io"]
+              resources: ["fenceselectorintents/status"]
+              resourceNames: ["f3-preflight"]
+              verbs: ["patch"]
+      - documentIndex: 2
+        equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: node-agent
+              namespace: kubescape
+      - documentIndex: 3
+        equal:
+          path: rules
+          value:
+            - apiGroups: ["kubescape.io"]
+              resources: ["fenceselectorintents"]
+              resourceNames: ["f3-preflight"]
+              verbs: ["patch"]
+      - documentIndex: 4
+        equal:
+          path: subjects[0].name
+          value: f3-private-helm-writer
+      - documentIndex: 5
+        equal:
+          path: rules
+          value:
+            - apiGroups: ["kubescape.io"]
+              resources: ["fenceselectorintents"]
+              resourceNames: ["f3-preflight"]
+              verbs: ["get", "list", "watch"]
+      - documentIndex: 6
+        equal:
+          path: subjects[0].name
+          value: f3-private-helm-observer
+      - documentIndex: 7
+        equal:
+          path: spec.failurePolicy
+          value: Fail
+      - documentIndex: 7
+        contains:
+          path: spec.validations
+          content:
+            expression: "request.operation != 'UPDATE' || request.?subResource.orValue('') != 'status' || request.userInfo.username == 'system:serviceaccount:kubescape:node-agent'"
+            message: only the node-agent service account edits status
+      - documentIndex: 7
+        contains:
+          path: spec.validations
+          content:
+            expression: "request.operation != 'UPDATE' || request.?subResource.orValue('') != '' || request.userInfo.username == 'f3-private-helm-writer'"
+            message: only the helm writer edits spec
+      - documentIndex: 7
+        notMatchRegexRaw:
+          pattern: "request\\.subResource"
+      - documentIndex: 7
+        contains:
+          path: spec.validations
+          content:
+            expression: "request.operation != 'DELETE'"
+            message: fenceselectorintents are never deleted
+      - documentIndex: 8
+        equal:
+          path: spec.validationActions
+          value: ["Deny"]
+  - it: pins the trust anchor in the node-agent env and mounts authority rw and the store
+    template: node-agent/daemonset.yaml
+    capabilities: *kube130
+    set: *enabled
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_SELECTOR_ROOT_PUBLIC_ED25519
+            value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_SELECTOR_ROOT_PUBLIC_SHA256
+            value: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_SELECTOR_PROFILE_SHA256
+            value: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_SELECTOR_SCOPE_SHA256
+          any: true
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+          content:
+            name: fence-authority
+            mountPath: /etc/kubescape/fence-retirement
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+          content:
+            name: fence-selector-store
+            mountPath: /var/lib/kubescape/fence-selector
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+          content:
+            name: fence-enrollment
+            mountPath: /var/run/kubescape-fence-retirement
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: fence-selector-store
+            hostPath:
+              path: /var/lib/kubescape/fence-selector
+              type: DirectoryOrCreate
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: fence-authority
+            hostPath:
+              path: /etc/kubescape/fence-retirement
+              type: Directory
+  - it: refuses Kubernetes older than 1.30 (ValidatingAdmissionPolicy v1)
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      majorVersion: 1
+      minorVersion: 29
+      apiVersions: [batch/v1]
+    set: *enabled
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceSelector requires Kubernetes 1.30 or newer (admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy); the target is v1.29.0"
+  - it: refuses the oldest Kubernetes the chart admits (1.28)
+    template: node-agent/fence-selector-intent.yaml
+    capabilities:
+      majorVersion: 1
+      minorVersion: 28
+      apiVersions: [batch/v1]
+    set: *enabled
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceSelector requires Kubernetes 1.30 or newer (admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy); the target is v1.28.0"
+  - it: renders the guard policy as admissionregistration.k8s.io/v1 on 1.30
+    template: node-agent/fence-selector-intent.yaml
+    capabilities: *kube130
+    release:
+      name: fence-fixture
+      namespace: kubescape
+    set: *enabled
+    asserts:
+      - documentIndex: 7
+        isKind:
+          of: ValidatingAdmissionPolicy
+      - documentIndex: 7
+        isAPIVersion:
+          of: admissionregistration.k8s.io/v1
+      - documentIndex: 8
+        isKind:
+          of: ValidatingAdmissionPolicyBinding

@@ -1,0 +1,267 @@
+suite: Fence retirement RBAC, env and render guards
+release:
+  name: fence-fixture
+  namespace: kubescape
+capabilities:
+  apiVersions:
+    - batch/v1
+set:
+  unittest: true
+  clusterName: x
+  nodeAgent.sandboxPolicy.enabled: true
+  nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+  nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+  nodeAgent.image.tag: v0.3.395@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+tests:
+  - it: limits the hook ClusterRole to the one request and its namespace
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["kubescape.io"]
+              resources: ["fenceretirements"]
+              verbs: ["create"]
+            - apiGroups: ["kubescape.io"]
+              resources: ["fenceretirements"]
+              resourceNames: ["kubescape.fence-fixture"]
+              verbs: ["get", "list", "watch", "delete"]
+            - apiGroups: ["kubescape.io"]
+              resources: ["fenceretirements/status"]
+              resourceNames: ["kubescape.fence-fixture"]
+              verbs: ["get"]
+            - apiGroups: [""]
+              resources: ["namespaces"]
+              resourceNames: ["kubescape"]
+              verbs: ["get"]
+  - it: limits the hook Role to the node-agent DaemonSet and a pod list
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 3
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["apps"]
+              resources: ["daemonsets"]
+              resourceNames: ["node-agent"]
+              verbs: ["get"]
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["list"]
+  - it: binds both hook roles to the hook ServiceAccount only
+    template: node-agent/fence-retirement-hook.yaml
+    asserts:
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: fence-fixture-fence-retire
+              namespace: kubescape
+        documentIndex: 2
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: fence-fixture-fence-retire
+              namespace: kubescape
+        documentIndex: 4
+      - equal:
+          path: roleRef.name
+          value: kubescape:fence-fixture:fence-retire-hook
+        documentIndex: 2
+      - equal:
+          path: roleRef.name
+          value: fence-fixture-fence-retire
+        documentIndex: 4
+  - it: passes the request and release identity to the hook Job
+    template: node-agent/fence-retirement-hook.yaml
+    documentIndex: 5
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+    release:
+      name: fence-fixture
+      namespace: kubescape
+      revision: 7
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: FENCE_RETIREMENT_NAME
+              value: kubescape.fence-fixture
+            - name: FENCE_RELEASE_NAME
+              value: fence-fixture
+            - name: FENCE_RELEASE_NAMESPACE
+              value: kubescape
+            - name: RELEASE_REVISION
+              value: "7"
+  - it: gives node-agent read and status patch on the one request only
+    template: node-agent/clusterrole.yaml
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["kubescape.io"]
+            resources: ["fenceretirements"]
+            resourceNames: ["kubescape.fence-fixture"]
+            verbs: ["get", "list", "watch"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["kubescape.io"]
+            resources: ["fenceretirements/status"]
+            resourceNames: ["kubescape.fence-fixture"]
+            verbs: ["patch"]
+  - it: gives node-agent no fenceretirements rights when disabled
+    template: node-agent/clusterrole.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["kubescape.io"]
+            resources: ["fenceretirements"]
+            resourceNames: ["kubescape.fence-fixture"]
+            verbs: ["get", "list", "watch"]
+  - it: sets the FENCE_* env on node-agent
+    template: node-agent/daemonset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_RETIREMENT_NAME
+            value: kubescape.fence-fixture
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_RELEASE_NAME
+            value: fence-fixture
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256")]
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_AMD64
+            value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_ARM64
+            value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: EXEC_RESTART_FENCE
+            value: enabled
+  - it: sets one FENCE_OBJECT_SHA256_<ARCH> per entry and no legacy scalar
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.arm64: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_ARM64
+            value: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_AMD64
+            value: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256")]
+  - it: sets only FENCE_OBJECT_SHA256_ARM64 without an amd64 entry
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: null
+      nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.arm64: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256_AMD64")]
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_OBJECT_SHA256_ARM64
+            value: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  - it: sets no FENCE_* env on node-agent when disabled
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: FENCE_RETIREMENT_NAME
+            value: kubescape.fence-fixture
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env[?(@.name == "FENCE_OBJECT_SHA256_AMD64")]
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: EXEC_RESTART_FENCE
+            value: enabled
+  - it: refuses fenceRetirement without sandboxPolicy
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires sandboxPolicy.enabled"
+  - it: refuses a non-Boolean enabled
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: "true"
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement.enabled must be a Boolean"
+  - it: refuses a renamed node-agent DaemonSet
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      nodeAgent.name: other-agent
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires nodeAgent.name node-agent"
+  - it: refuses a ksNamespace that differs from the release namespace
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      ksNamespace: elsewhere
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires ksNamespace to equal the release namespace"
+  - it: refuses node-agent multiplication testing
+    template: node-agent/fence-retirement-hook.yaml
+    set:
+      capabilities.testing.nodeAgentMultiplication.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement cannot be used with capabilities.testing.nodeAgentMultiplication.enabled: node-agent must run as the node-agent DaemonSet"
+  - it: refuses a release name over 50 characters
+    template: node-agent/fence-retirement-hook.yaml
+    release:
+      name: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+      namespace: kubescape
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement requires a release name of at most 50 characters"
+  - it: refuses fenceSelector together with fenceRetirement
+    template: node-agent/fence-retirement-hook.yaml
+    capabilities:
+      majorVersion: 1
+      minorVersion: 31
+      apiVersions:
+        - batch/v1
+    set:
+      nodeAgent.sandboxPolicy.fenceSelector.enabled: true
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicEd25519: "1111111111111111111111111111111111111111111111111111111111111111"
+      nodeAgent.sandboxPolicy.fenceSelector.rootPublicSHA256: "2222222222222222222222222222222222222222222222222222222222222222"
+      nodeAgent.sandboxPolicy.fenceSelector.profileSHA256: "3333333333333333333333333333333333333333333333333333333333333333"
+      nodeAgent.sandboxPolicy.fenceSelector.enrollmentConfigMap: sel-enrollment
+    asserts:
+      - failedTemplate:
+          errorMessage: "fenceRetirement cannot be used with fenceSelector: fenceSelector mounts the fleet-wide fence enrollment, which makes node-agent refuse its node-local fence record"

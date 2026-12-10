@@ -1,0 +1,456 @@
+suite: Sandbox policy start gate self-exemption and containerd drop-in
+capabilities:
+  majorVersion: 1
+  minorVersion: 31
+  apiVersions:
+    - batch/v1
+tests:
+  - it: sets <key>/pod "true" on node-agent's pod template with an exemption key
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+      - notExists:
+          path: spec.template.metadata.annotations["tolerate.example.com"]
+
+  - it: sets no self-exemption without a key
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+
+  - it: sets the self-exemption on every multipleDaemonSets DaemonSet
+    template: node-agent/daemonsets.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.multipleDaemonSets.enabled: true
+      nodeAgent.multipleDaemonSets.configurations:
+        - nodeSelector:
+            kubescape.io/node-group: first
+        - nodeSelector:
+            kubescape.io/node-group: second
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+
+  - it: sets the self-exemption in the autoscaler DaemonSet template
+    template: node-agent/template-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.autoscaler.enabled: true
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - matchRegex:
+          path: data["daemonset-template.yaml"]
+          pattern: '\n        tolerate.example.com/pod: "true"\n'
+
+  - it: refuses the self-exemption key in nodeAgent.podAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.podAnnotations:
+        tolerate.example.com/pod: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.podAnnotations must not set tolerate.example.com/pod: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com in nodeAgent.podAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.podAnnotations:
+        tolerate.example.com: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.podAnnotations must not set tolerate.example.com: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com/container.node-agent in nodeAgent.podAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.podAnnotations:
+        tolerate.example.com/container.node-agent: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.podAnnotations must not set tolerate.example.com/container.node-agent: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com/container.node-agent in additionalAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      additionalAnnotations:
+        tolerate.example.com/container.node-agent: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalAnnotations must not set tolerate.example.com/container.node-agent: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com/pod in additionalAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      additionalAnnotations:
+        tolerate.example.com/pod: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalAnnotations must not set tolerate.example.com/pod: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: refuses tolerate.example.com in additionalAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      additionalAnnotations:
+        tolerate.example.com: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalAnnotations must not set tolerate.example.com: the chart sets tolerate.example.com/pod on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration"
+
+  - it: keeps unrelated additionalAnnotations
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      additionalAnnotations:
+        team.example.com/owner: "x"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+      - equal:
+          path: spec.template.metadata.annotations["team.example.com/owner"]
+          value: "x"
+
+  - it: keeps other annotations and unrelated keys with the same prefix
+    template: node-agent/daemonset.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.podAnnotations:
+        tolerate.example.com.other/pod: "false"
+        tolerate.example.com/other: "x"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com/pod"]
+          value: "true"
+      - equal:
+          path: spec.template.metadata.annotations["tolerate.example.com.other/pod"]
+          value: "false"
+
+  - it: renders the containerd drop-in from the exemption key
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata.name
+          value: node-agent-containerd-nri-validator
+      - equal:
+          path: metadata.namespace
+          value: kubescape
+      - matchRegex:
+          path: data["kubescape-start-gate.toml"]
+          pattern: "\\n\\[plugins.'io.containerd.nri.v1.nri'.default_validator\\]\\n  enable = true\\n  required_plugins = \\[\"10-kubescape-start-gate\"\\]\\n  tolerate_missing_plugins_annotation = \"tolerate.example.com\"\\n$"
+      - notMatchRegex:
+          path: data["kubescape-start-gate.toml"]
+          pattern: "(?m)^version"
+
+  - it: renders no containerd drop-in without an exemption key
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders no containerd drop-in by default
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders additionalRequiredPlugins after 10-kubescape-start-gate
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["00-other", "nvidia.cdi_v2"]
+    asserts:
+      - matchRegex:
+          path: data["kubescape-start-gate.toml"]
+          pattern: "\\n  required_plugins = \\[\"10-kubescape-start-gate\",\"00-other\",\"nvidia.cdi_v2\"\\]\\n"
+
+  - it: refuses a plugin name with a space
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["bad name"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "bad name" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses a plugin name that could break the TOML array
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["x\"]"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "x\"]" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses an empty plugin name
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: [""]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses an uppercase plugin name
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["Other"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "Other" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses a non-string plugin name
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: [5]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "5" is not an NRI plugin name (<idx>-<name> with a two-digit idx, or <name>; lowercase letters, digits, ''.'', ''_'' and ''-'', starting with a letter or digit)'
+
+  - it: refuses a duplicate plugin name
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["00-other", "00-other"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins lists "00-other" twice'
+
+  - it: refuses 10-kubescape-start-gate
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["10-kubescape-start-gate"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must not list "10-kubescape-start-gate": the drop-in always requires 10-kubescape-start-gate'
+
+  - it: refuses kubescape-start-gate
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["kubescape-start-gate"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must not list "kubescape-start-gate": the drop-in always requires 10-kubescape-start-gate'
+
+  - it: refuses 05-kubescape-start-gate
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["05-kubescape-start-gate"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must not list "05-kubescape-start-gate": the drop-in always requires 10-kubescape-start-gate'
+
+  - it: refuses a non-list value
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "00-other"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins must be a list of NRI plugin names, got 00-other'
+
+  - it: refuses additionalRequiredPlugins without an exemption key
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["00-other"]
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins is set, but it is rendered only into the containerd drop-in: set nodeAgent.sandboxPolicy.enabled, startGate.enabled and startGate.exemptionAnnotation too, or leave it empty"
+
+  - it: refuses 5-foo as a mistyped plugin index
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["5-foo"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "5-foo" looks like <idx>-<name> with a mistyped index: NRI plugin indexes are exactly two digits (for example 05-name)'
+
+  - it: refuses 123-foo as a mistyped plugin index
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["123-foo"]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: "123-foo" looks like <idx>-<name> with a mistyped index: NRI plugin indexes are exactly two digits (for example 05-name)'
+
+  - it: accepts a two-digit index and a name starting with a digit
+    template: node-agent/containerd-nri-validator-configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.exemptionAnnotation: tolerate.example.com
+      nodeAgent.sandboxPolicy.startGate.additionalRequiredPlugins: ["05-foo", "9p.helper"]
+    asserts:
+      - matchRegex:
+          path: data["kubescape-start-gate.toml"]
+          pattern: '\n  required_plugins = \["10-kubescape-start-gate","05-foo","9p.helper"\]\n'

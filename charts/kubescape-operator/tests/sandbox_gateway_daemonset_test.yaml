@@ -1,0 +1,724 @@
+suite: Sandbox gateway DaemonSet
+templates:
+- sandbox-gateway/daemonset.yaml
+- sandbox-gateway/configmap.yaml
+capabilities:
+  majorVersion: 1
+  minorVersion: 33
+  apiVersions:
+  - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  capabilities.sandboxGateway: enable
+  sandboxGateway.nodeController.image.tag: v0.0.1
+  sandboxGateway.processor.image.tag: v0.0.1
+  sandboxGateway.drainHelper.image.tag: v0.0.1
+  operator.image.tag: v0.2.280
+tests:
+- it: renders nothing by default
+  set:
+    capabilities.sandboxGateway: disable
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: runs on the host network with a surge rollout
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - isKind:
+      of: DaemonSet
+  - equal:
+      path: metadata.name
+      value: sandbox-gateway
+  - equal:
+      path: spec.template.spec.hostNetwork
+      value: true
+  - equal:
+      path: spec.template.spec.serviceAccountName
+      value: sandbox-gateway
+  - equal:
+      path: spec.updateStrategy
+      value:
+        type: RollingUpdate
+        rollingUpdate:
+          maxSurge: 1
+          maxUnavailable: 0
+  - equal:
+      path: spec.template.spec.terminationGracePeriodSeconds
+      value: 45
+  - equal:
+      path: spec.template.spec.securityContext.supplementalGroups
+      value: [101]
+- it: declares no container port on any container
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[*].ports
+  - notExists:
+      path: spec.template.spec.initContainers[*].ports
+- it: carries the node-agent pod selector labels on its pods
+  template: sandbox-gateway/daemonset.yaml
+  release:
+    name: ks
+  asserts:
+  - equal:
+      path: spec.template.metadata.labels["app.kubernetes.io/component"]
+      value: sandbox-gateway
+  - equal:
+      path: spec.template.metadata.labels["app.kubernetes.io/instance"]
+      value: ks
+- it: drains immediately for the drain time (run-envoy.sh adds --disable-hot-restart)
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainSeconds: 120
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].args
+      value: [--service-node, $(NODE_NAME), --drain-time-s, "120", --drain-strategy, immediate]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].command
+      value: [sh, /etc/envoy/run-envoy.sh]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].image
+      value: envoyproxy/envoy:v1.40.2
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext.runAsUser
+      value: 101
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].lifecycle.preStop.exec.command
+      value: [/sandbox-gateway-bin/drainctl, drain, -wait, 120s]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].readinessProbe
+      value:
+        exec:
+          command: [/sandbox-gateway-bin/drainctl, ready]
+        periodSeconds: 2
+        timeoutSeconds: 1
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].lifecycle.preStop.sleep.seconds
+      value: 123
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].lifecycle.preStop.sleep.seconds
+      value: 123
+  - equal:
+      path: spec.template.spec.terminationGracePeriodSeconds
+      value: 135
+- it: sets request migration from a privileged init container
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "sysctl")].command
+      value:
+      - sh
+      - -c
+      - "if [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ]; then echo 'sandbox-gateway: node kernel has no net.ipv4.tcp_migrate_req (Linux 5.14 or later required); upgrades would reset queued connections' >&2; exit 1; fi; sysctl -w net.ipv4.tcp_migrate_req=1"
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "sysctl")].terminationMessagePolicy
+      value: FallbackToLogsOnError
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "sysctl")].securityContext.privileged
+      value: true
+- it: gives every init container resources and a read-only root filesystem
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.initContainers.resources:
+      requests: {cpu: 5m, memory: 8Mi}
+      limits: {memory: 32Mi}
+  asserts:
+  - equal:
+      path: spec.template.spec.initContainers[*].resources
+      value: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 32Mi}}
+  - lengthEqual:
+      path: spec.template.spec.initContainers
+      count: 3
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "sysctl")].securityContext.readOnlyRootFilesystem
+      value: true
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "dirs")].securityContext.readOnlyRootFilesystem
+      value: true
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "drain-helper")].securityContext.readOnlyRootFilesystem
+      value: true
+- it: hands the socket directory to 65532 and Envoy's group
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "dirs")].command[2]
+      value: chown 65532:101 /run/kubescape-sandbox && chmod 0750 /run/kubescape-sandbox && chown 101:101 /run/sandbox-gateway && chmod 0750 /run/sandbox-gateway
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "dirs")].securityContext.capabilities
+      value:
+        drop: [ALL]
+        add: [CHOWN, FOWNER]
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: run
+        hostPath:
+          path: /run/kubescape-sandbox
+          type: DirectoryOrCreate
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts
+      content: {name: run, mountPath: /run/kubescape-sandbox}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: run, mountPath: /run/kubescape-sandbox}
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: admin
+        emptyDir: {}
+- it: runs the node controller and the processor as 65532 with the socket group, CAP_BPF on the processor only
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].securityContext
+      value:
+        runAsUser: 65532
+        runAsGroup: 65532
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext
+      value:
+        runAsUser: 65532
+        runAsGroup: 65532
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+          add: [BPF]
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].env
+      content: {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].env
+      content: {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content: {name: bpf, mountPath: /sys/fs/bpf, readOnly: true}
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: bpf, mountPath: /sys/fs/bpf, readOnly: true}
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].env
+      content:
+        name: POD_NAME
+        valueFrom: {fieldRef: {fieldPath: metadata.name}}
+- it: turns the debug servers off and passes the defaults
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      value:
+      - --issuer-url=https://operator.kubescape.svc:8446
+      - --issuer-token=/var/run/secrets/sandbox-gateway/token
+      - --trust-bundle=/etc/sandbox-gateway/trust/ca.crt
+      - --rotation-file=/etc/sandbox-gateway/trust/rotation.json
+      - --name-cap=5000
+      - --leaf-ttl=1h
+      - --listener-port=18443
+      - --health-port=18444
+      - --debug-addr=
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      value: [--stale-after=5m, --max-pod-requests=64, --max-node-requests=1024, --otlp-endpoint=, --debug-addr=]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].image
+      value: quay.io/kubescape/sandbox-gateway-node-controller:v0.0.1
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].image
+      value: quay.io/kubescape/sandbox-gateway-processor:v0.0.1
+- it: passes the processor's request limits
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.maxPodRequests: 8
+    sandboxGateway.maxNodeRequests: 0
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --max-pod-requests=8
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --max-node-requests=0
+- it: asks the operator's issuer with a pod-bound token and the trust ConfigMap
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.name: op
+    sandboxGateway.issuer.port: 9446
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --issuer-url=https://op.kubescape.svc:9446
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: issuer-token
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: sandbox-gateway.kubescape.io
+              expirationSeconds: 3600
+              path: token
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: trust
+        configMap:
+          name: sandbox-gateway-trust
+          optional: true
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: issuer-token, mountPath: /var/run/secrets/sandbox-gateway, readOnly: true}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: trust, mountPath: /etc/sandbox-gateway/trust, readOnly: true}
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content: {name: issuer-token, mountPath: /var/run/secrets/sandbox-gateway, readOnly: true}
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts
+      content: {name: issuer-token, mountPath: /var/run/secrets/sandbox-gateway, readOnly: true}
+- it: keeps the trust ConfigMap name when the workload bundle name changes
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.trustWebhook.bundleConfigMap: my-bundle
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: trust
+        configMap:
+          name: sandbox-gateway-trust
+          optional: true
+- it: downloads no capture config without a report receiver URL
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --capture-config-file=/run/sandbox-gateway-capture/config.json
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --capture-config-interval=5m
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --capture-config=/run/sandbox-gateway-capture/config.json
+  - notContains:
+      path: spec.template.spec.volumes
+      content: {name: capture, emptyDir: {}}
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: cloud-secret, mountPath: /etc/credentials, readOnly: true}
+- it: downloads the capture config into a shared emptyDir the processor reads
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.captureConfig.reportReceiverUrl: https://report.example.com
+    sandboxGateway.captureConfig.interval: 2m
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      value:
+      - --issuer-url=https://operator.kubescape.svc:8446
+      - --issuer-token=/var/run/secrets/sandbox-gateway/token
+      - --trust-bundle=/etc/sandbox-gateway/trust/ca.crt
+      - --rotation-file=/etc/sandbox-gateway/trust/rotation.json
+      - --name-cap=5000
+      - --leaf-ttl=1h
+      - --listener-port=18443
+      - --health-port=18444
+      - --report-receiver-url=https://report.example.com
+      - --capture-config-interval=2m
+      - --cloud-config=/etc/config/clusterData.json
+      - --credentials-dir=/etc/credentials
+      - --capture-config-file=/run/sandbox-gateway-capture/config.json
+      - --debug-addr=
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --capture-config=/run/sandbox-gateway-capture/config.json
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: capture, mountPath: /run/sandbox-gateway-capture}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content: {name: capture, mountPath: /run/sandbox-gateway-capture, readOnly: true}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: cloud-config, mountPath: /etc/config, readOnly: true}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
+      content: {name: cloud-secret, mountPath: /etc/credentials, readOnly: true}
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content: {name: cloud-secret, mountPath: /etc/credentials, readOnly: true}
+  - contains:
+      path: spec.template.spec.volumes
+      content: {name: capture, emptyDir: {}}
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: cloud-config
+        configMap:
+          name: ks-cloud-config
+          items:
+          - {key: clusterData, path: clusterData.json}
+  - contains:
+      path: spec.template.spec.volumes
+      content: {name: cloud-secret, secret: {secretName: cloud-secret}}
+- it: mounts a pre-created cloud secret
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.captureConfig.reportReceiverUrl: https://report.example.com
+    credentials.cloudSecret: my-secret
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content: {name: cloud-secret, secret: {secretName: my-secret}}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].env
+      content:
+        name: ACCOUNT_ID
+        valueFrom: {secretKeyRef: {name: my-secret, key: account, optional: true}}
+- it: fails on a report receiver URL that is not https
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.captureConfig.reportReceiverUrl: http://report.example.com
+  asserts:
+  - failedTemplate:
+      errorPattern: reportReceiverUrl must be an https URL
+- it: propagates additionalAnnotations to the pod template
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    additionalAnnotations:
+      team: sec
+  asserts:
+  - equal:
+      path: spec.template.metadata.annotations.team
+      value: sec
+  - equal:
+      path: metadata.annotations.team
+      value: sec
+  - exists:
+      path: spec.template.metadata.annotations["checksum/envoy-config"]
+- it: falls back to kubescape-critical
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.priorityClassName
+      value: kubescape-critical
+- it: takes its own priority class first
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.priorityClassName: gw-critical
+    customScheduling.priorityClassName: custom
+  asserts:
+  - equal:
+      path: spec.template.spec.priorityClassName
+      value: gw-critical
+- it: takes the customScheduling priority class without kubescape-critical
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    configurations.priorityClass.enabled: false
+    customScheduling.priorityClassName: custom
+  asserts:
+  - equal:
+      path: spec.template.spec.priorityClassName
+      value: custom
+- it: sets no priority class when none is configured
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    configurations.priorityClass.enabled: false
+  asserts:
+  - notExists:
+      path: spec.template.spec.priorityClassName
+- it: falls back to customScheduling tolerations, affinity and nodeSelector
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.nodeSelector: null
+    customScheduling:
+      tolerations:
+      - {key: dedicated, operator: Exists, effect: NoSchedule}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions: [{key: pool, operator: In, values: [ai]}]
+      nodeSelector: {pool: ai}
+  asserts:
+  - equal:
+      path: spec.template.spec.tolerations
+      value: [{key: dedicated, operator: Exists, effect: NoSchedule}]
+  - equal:
+      path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key
+      value: pool
+  - equal:
+      path: spec.template.spec.nodeSelector
+      value: {pool: ai}
+- it: prefers its own tolerations, affinity and nodeSelector
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.tolerations: [{operator: Exists}]
+    sandboxGateway.affinity: {podAntiAffinity: {}}
+    customScheduling:
+      tolerations: [{key: dedicated, operator: Exists}]
+      affinity: {nodeAffinity: {}}
+  asserts:
+  - equal:
+      path: spec.template.spec.tolerations
+      value: [{operator: Exists}]
+  - equal:
+      path: spec.template.spec.affinity
+      value: {podAntiAffinity: {}}
+  - equal:
+      path: spec.template.spec.nodeSelector
+      value: {kubernetes.io/os: linux}
+- it: sets no tolerations or affinity by default
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - notExists:
+      path: spec.template.spec.tolerations
+  - notExists:
+      path: spec.template.spec.affinity
+- it: ships the Envoy bootstrap and the heap-limit start script
+  template: sandbox-gateway/configmap.yaml
+  asserts:
+  - matchRegex:
+      path: data["envoy.yaml"]
+      pattern: 'pipe: \{ path: /run/sandbox-gateway/envoy-admin.sock'
+  - matchRegex:
+      path: data["envoy.yaml"]
+      pattern: 'max_heap_size_bytes: [0-9]+'
+  - matchRegex:
+      path: data["envoy.yaml"]
+      pattern: 're2\.max_program_size\.error_level: 2048'
+  - matchRegex:
+      path: data["envoy.yaml"]
+      pattern: 'explicit_http_config: \{ http2_protocol_options: \{\} \}'
+  - matchRegex:
+      path: data["envoy.yaml"]
+      pattern: '- name: access_log\n(.*\n)*?\s+typed_extension_protocol_options: \*h2_only\n(.*\n)*?.*pipe: \{ path: /run/kubescape-sandbox/access-log\.sock \}'
+  - matchRegex:
+      path: data["run-envoy.sh"]
+      pattern: 'exec "\$\{ENVOY_BIN:-envoy\}" -c "\$out" --disable-hot-restart "\$@"'
+- it: fails without an Envoy memory limit
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.envoy.resources.limits: null
+  asserts:
+  - failedTemplate:
+      errorPattern: sandboxGateway.envoy.resources.limits.memory is required
+- it: fails on a null gateway image tag
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainHelper.image.tag: null
+  asserts:
+  - failedTemplate:
+      errorPattern: sandboxGateway.drainHelper.image.tag is required
+- it: fails on the chart's default operator image
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.image.tag: v0.2.240
+  asserts:
+  - failedTemplate:
+      errorPattern: requires an operator image with the gateway issuer and trust webhook, newer than v0.2.279
+- it: fails on the newest operator release without the issuer
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.image.tag: v0.2.279
+  asserts:
+  - failedTemplate:
+      errorPattern: newer than v0.2.279
+- it: fails on an old operator release pinned by digest
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.image.tag: v0.2.279@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  asserts:
+  - failedTemplate:
+      errorPattern: newer than v0.2.279
+- it: accepts a gateway-capable operator release pinned by digest
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.image.tag: v0.2.280@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  asserts:
+  - hasDocuments:
+      count: 1
+- it: accepts an operator dev build tag
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.image.tag: sha-99918bc
+  asserts:
+  - hasDocuments:
+      count: 1
+- it: leaves the operator tag alone when the gateway is disabled
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    capabilities.sandboxGateway: disable
+    operator.image.tag: v0.2.240
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: fails without the operator
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    capabilities.operator: disable
+  asserts:
+  - failedTemplate:
+      errorPattern: requires capabilities.operator
+- it: fails on Kubernetes older than 1.30
+  template: sandbox-gateway/daemonset.yaml
+  capabilities:
+    majorVersion: 1
+    minorVersion: 29
+  asserts:
+  - failedTemplate:
+      errorPattern: requires Kubernetes 1.30 or later
+- it: renders on Kubernetes 1.30
+  template: sandbox-gateway/daemonset.yaml
+  capabilities:
+    majorVersion: 1
+    minorVersion: 30
+  asserts:
+  - hasDocuments:
+      count: 1
+- it: fails without the admission controller
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    capabilities.admissionController: disable
+  asserts:
+  - failedTemplate:
+      errorPattern: requires capabilities.admissionController
+- it: fails with the initContainer certificate strategy
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    certificates.strategy: initContainer
+  asserts:
+  - failedTemplate:
+      errorPattern: requires certificates.strategy
+- it: fails without a gateway image tag
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.processor.image.tag: ""
+  asserts:
+  - failedTemplate:
+      errorPattern: sandboxGateway.processor.image.tag is required
+- it: matches the snapshot
+  asserts:
+  - matchSnapshot: {}
+- it: adds no per-pod netns upstream by default
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext.capabilities.add
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext
+      value:
+        runAsUser: 101
+        runAsGroup: 101
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].env
+      content:
+        name: SANDBOX_GATEWAY_NETNS_UPSTREAM
+        value: "true"
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --netns-upstream
+  - notContains:
+      path: spec.template.spec.volumes
+      content:
+        name: netns
+        hostPath:
+          path: /var/run/netns
+          type: DirectoryOrCreate
+- it: with netnsUpstream, gives Envoy SYS_ADMIN and the netns env, and keeps it non-root
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext
+      value:
+        runAsUser: 101
+        runAsGroup: 101
+        allowPrivilegeEscalation: true
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+          add: ["SYS_ADMIN"]
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].env
+      content:
+        name: SANDBOX_GATEWAY_NETNS_UPSTREAM
+        value: "true"
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].args
+      content: --disable-hot-restart
+- it: with netnsUpstream, the node controller gets the flag and the link directory
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --netns-upstream
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --netns-link-dir=/run/kubescape-sandbox/netns
+- it: with netnsUpstream, Envoy mounts /var/run/netns and the link directory read-only with HostToContainer
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts
+      content:
+        name: netns
+        mountPath: /var/run/netns
+        readOnly: true
+        mountPropagation: HostToContainer
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts
+      content:
+        name: netns-links
+        mountPath: /run/kubescape-sandbox/netns
+        readOnly: true
+        mountPropagation: HostToContainer
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: netns
+        hostPath:
+          path: /var/run/netns
+          type: DirectoryOrCreate
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: netns-links
+        hostPath:
+          path: /run/kubescape-sandbox/netns
+          type: DirectoryOrCreate
+- it: ships a run-envoy.sh that passes --disable-hot-restart and starts Envoy through envoy-netns-launch
+  template: sandbox-gateway/configmap.yaml
+  documentIndex: 0
+  asserts:
+  - matchRegex:
+      path: data["run-envoy.sh"]
+      pattern: 'exec "\$\{ENVOY_BIN:-envoy\}" -c "\$out" --disable-hot-restart'
+  - matchRegex:
+      path: data["run-envoy.sh"]
+      pattern: 'envoy-netns-launch'
+- it: netnsUpstream refuses the stock Envoy image
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+  asserts:
+  - failedTemplate:
+      errorPattern: requires sandboxGateway.envoy.image to be the custom gateway Envoy image

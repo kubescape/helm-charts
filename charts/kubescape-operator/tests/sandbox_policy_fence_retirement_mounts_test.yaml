@@ -1,0 +1,81 @@
+suite: Fence retirement node-agent mounts (node-local provisioning)
+release:
+  name: fence-fixture
+  namespace: kubescape
+capabilities:
+  apiVersions:
+    - batch/v1
+set:
+  unittest: true
+  clusterName: x
+  nodeAgent.sandboxPolicy.enabled: true
+  nodeAgent.sandboxPolicy.image: ghcr.io/example/fixture:v1
+  nodeAgent.sandboxPolicy.fenceRetirement.enabled: true
+  nodeAgent.sandboxPolicy.fenceRetirement.fenceObjectSHA256.amd64: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+  nodeAgent.image.tag: v0.3.395@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+tests:
+  - it: mounts no enrollment ConfigMap and no host authority directory (node-local provisioning)
+    template: node-agent/daemonset.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "fence-retirement-authority")]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "fence-retirement-enrollment")]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.mountPath == "/etc/kubescape/fence-retirement")]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.mountPath == "/var/run/kubescape-fence-retirement")]
+  - it: keeps the host /run, bpffs and root mounts the fence provisioner uses
+    template: node-agent/daemonset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.mountPath == "/run")].name
+          value: run
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "run")].hostPath.path
+          value: /run
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.mountPath == "/sys/fs/bpf")].name
+          value: bpffs
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "bpffs")].hostPath.path
+          value: /sys/fs/bpf
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.mountPath == "/host")].name
+          value: host
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: HOST_ROOT
+            value: /host
+  - it: mounts nothing when fence retirement is off
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "fence-retirement-authority")]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.name == "fence-retirement-enrollment")]
+
+  - it: strips the image digest from AGENT_VERSION
+    template: node-agent/daemonset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: AGENT_VERSION
+            value: v0.3.395
+
+  - it: keeps a plain tag in AGENT_VERSION
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.fenceRetirement.enabled: false
+      nodeAgent.sandboxPolicy.controlRoot: /sys/fs/cgroup/kubescape-sandbox-policy
+      nodeAgent.image.tag: v0.3.0
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: AGENT_VERSION
+            value: v0.3.0

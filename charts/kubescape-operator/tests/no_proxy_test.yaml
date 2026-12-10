@@ -1,0 +1,33 @@
+suite: no_proxy tests
+tests:
+  - it: names the API server in the operator no_proxy without cluster access
+    template: operator/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.httpsProxy: http://proxy.example:3128
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: no_proxy
+            value: "kubescape,kubevuln,node-agent,operator,kubernetes.default.svc.*,$(KUBERNETES_SERVICE_HOST)"
+
+  - it: names the API server in the node-agent no_proxy without cluster access
+    template: node-agent/daemonset.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.httpsProxy: http://proxy.example:3128
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: no_proxy
+            value: "kubescape,kubevuln,node-agent,operator,kubernetes.default.svc.*,$(KUBERNETES_SERVICE_HOST)"
