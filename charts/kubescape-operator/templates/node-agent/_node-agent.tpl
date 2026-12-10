@@ -107,7 +107,9 @@ Parameters:
   value: "true"
 {{- end }}
 - name: AGENT_VERSION
-  value: "{{ .Values.nodeAgent.image.tag }}"
+  value: "{{ .Values.nodeAgent.image.tag | toString | splitList "@" | first }}"
+{{- include "fenceSelector.env" . }}
+{{- include "fenceRetirement.agentEnv" . }}
 {{- if .Values.server }}
 - name: API_URL
   value: "https://{{ .Values.server }}"
@@ -117,8 +119,8 @@ Parameters:
 - {{ toYaml . | nindent 2 | trim }}
 {{- else }}
 - name: {{ .name }}
-{{- if .value }}
-  value: "{{ .value }}"
+{{- if not (kindIs "invalid" .value) }}
+  value: {{ include "kubescape-operator.envValue" .value }}
 {{- end }}
 {{- if .valueFrom }}
   valueFrom:
@@ -146,12 +148,23 @@ Parameters:
   mountPath: /etc/namespace-filters
   readOnly: true
 {{- end }}
-{{- if .Values.volumeMounts }}
-{{ toYaml .Values.volumeMounts | trim }}
+{{- $sandboxPolicy := dig "sandboxPolicy" "enabled" false .Values.nodeAgent }}
+{{- range $mounts := list (.Values.volumeMounts | default list) (.Values.nodeAgent.volumeMounts | default list) }}
+{{- range $mounts }}
+{{- $mount := . }}
+{{- if and $sandboxPolicy (has $mount.mountPath (list "/host" "/run")) (not $mount.mountPropagation) }}
+{{- /* merge keeps existing keys: a user-set mountPropagation always wins */ -}}
+{{- $mount = merge (dict "mountPropagation" "HostToContainer") $mount }}
 {{- end }}
-{{- if .Values.nodeAgent.volumeMounts }}
-{{ toYaml .Values.nodeAgent.volumeMounts | trim }}
+{{ list $mount | toYaml | trim }}
 {{- end }}
+{{- end }}
+{{- if include "sandboxGateway.netnsUpstream" . }}
+{{- /* Symlink links need no propagation. /var/run/netns is read through /host. */}}
+- name: sandbox-gateway-netns-links
+  mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
+{{- end }}
+{{- include "fenceSelector.volumeMounts" . }}
 {{- if .components.sbomScanner.enabled }}
 - name: sbom-comm
   mountPath: /sbom-comm
@@ -224,7 +237,7 @@ Parameters:
   resources:
     {{- include "node-agent.resources" (dict "autoscalerMode" .autoscalerMode "resources" .resources) | nindent 4 }}
   env:
-    {{- include "node-agent.env" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
+    {{- include "node-agent.env" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
   securityContext:
     runAsUser: 0
     privileged: {{ .Values.nodeAgent.privileged }}
@@ -237,6 +250,13 @@ Parameters:
         - SYS_RESOURCE
         - IPC_LOCK
         - NET_RAW
+        {{- /* open_by_handle_at on cgroup v2 handles: the fence GC (only a fence build runs it) and the NRI start gate's
+             cgroup-gone check, whose self-test refuses to enable the gate without it (node-agent cgroupgone_linux.go). */}}
+        {{- $dacSandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+        {{- $dacStartGate := default dict $dacSandboxPolicy.startGate }}
+        {{- if or (include "fenceRetirement.enabled" .) (index (fromYaml (include "fenceSelector.config" .)) "enabled") (and $dacSandboxPolicy.enabled $dacStartGate.enabled) }}
+        - DAC_READ_SEARCH
+        {{- end }}
     seLinuxOptions:
       {{- if .autoscalerMode }}
       type: "{{`{{ .SELinuxType }}`}}"
@@ -244,7 +264,7 @@ Parameters:
       type: {{ .Values.nodeAgent.seLinuxType }}
       {{- end }}
   volumeMounts:
-    {{- include "node-agent.volumeMounts" (dict "Values" .Values "components" .components) | nindent 4 }}
+    {{- include "node-agent.volumeMounts" (dict "Values" .Values "Release" .Release "components" .components) | nindent 4 }}
 {{- end -}}
 
 {{/*
@@ -377,6 +397,13 @@ Parameters:
     - key: namespaceFilters.json
       path: namespaceFilters.json
 {{- end }}
+{{- if include "sandboxGateway.netnsUpstream" . }}
+- name: sandbox-gateway-netns-links
+  hostPath:
+    path: {{ include "sandboxGateway.netnsLinkDir" . }}
+    type: DirectoryOrCreate
+{{- end }}
+{{- include "fenceSelector.volumes" . }}
 {{- if .Values.nodeAgent.volumes }}
 {{ toYaml .Values.nodeAgent.volumes | trim }}
 {{- end }}
@@ -448,6 +475,21 @@ prometheus.io/path: /metrics
 prometheus.io/port: "8080"
 prometheus.io/scrape: "true"
 {{- end }}
+{{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+{{- $startGate := default dict $sandboxPolicy.startGate }}
+{{- if and $sandboxPolicy.enabled $startGate.enabled $startGate.exemptionAnnotation }}
+{{- $selfExempt := printf "%s/pod" $startGate.exemptionAnnotation }}
+{{- /* containerd reads <key>/container.<name> before <key>/pod, then <key>: any of them in podAnnotations or additionalAnnotations (both land on node-agent's pod) could override the self-exemption. */}}
+{{- range $source := list (list "nodeAgent.podAnnotations" .Values.nodeAgent.podAnnotations) (list "additionalAnnotations" .Values.additionalAnnotations) }}
+{{- range $k, $_ := (default dict (index $source 1)) }}
+{{- if or (eq $k $startGate.exemptionAnnotation) (eq $k $selfExempt) (hasPrefix (printf "%s/container." $startGate.exemptionAnnotation) $k) }}
+{{- fail (printf "%s must not set %s: the chart sets %s on node-agent's own pod when nodeAgent.sandboxPolicy.startGate.exemptionAnnotation is set, and the runtime reads <key>, <key>/pod and <key>/container.<name> for the same toleration" (index $source 0) $k $selfExempt) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* node-agent is the plugin the runtime's required_plugins names: its own pod must tolerate the plugin's absence, or it can never start. */}}
+{{ $selfExempt }}: "true"
+{{- end }}
 {{- end -}}
 
 {{/*
@@ -518,12 +560,12 @@ initContainers:
 {{ $initContainers | nindent 0 }}
 {{- end }}
 volumes:
-{{ include "node-agent.volumes" (dict "Values" .Values "components" .components) | trim | nindent 0 }}
+{{ include "node-agent.volumes" (dict "Values" .Values "Release" .Release "components" .components) | trim | nindent 0 }}
 containers:
 {{- if .includeSbomScanner }}
 {{ include "node-agent.sbomScannerContainer" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list) | trim | nindent 0 }}
 {{- end }}
-{{ include "node-agent.container" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
+{{ include "node-agent.container" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
 nodeSelector:
 {{- if .autoscalerMode }}
   kubernetes.io/os: linux
@@ -569,6 +611,15 @@ tolerations:
 {{- else if .Values.customScheduling.tolerations }}
 {{ toYaml .Values.customScheduling.tolerations | nindent 2 }}
 {{- end }}
+{{- $sandboxPolicy := default dict .Values.nodeAgent.sandboxPolicy }}
+{{- $startGate := default dict $sandboxPolicy.startGate }}
+{{- $startupTaint := default dict $startGate.startupTaint }}
+{{- if and $sandboxPolicy.enabled $startupTaint.enabled }}
+{{- /* node-agent must run on a node that still carries the startup taint: it is what removes it. Appended, so user tolerations are kept. */}}
+  - key: {{ $startupTaint.key | toJson }}
+    operator: Exists
+    effect: NoSchedule
+{{- end }}
 {{- end -}}
 
 {{/*
@@ -578,6 +629,32 @@ Parameters:
   - selectorLabels: additional selector labels (for autoscaler mode)
 */}}
 {{- define "node-agent.daemonsetSpec" -}}
+{{- if or .autoscalerMode (not .Values.capabilities.testing.nodeAgentMultiplication.enabled) }}
+{{- $strategy := default dict .Values.nodeAgent.updateStrategy }}
+{{- if and (not (kindIs "invalid" $strategy.maxSurge)) (not (has (toString $strategy.maxSurge) (list "0" "0%"))) }}
+{{- fail (printf "nodeAgent.updateStrategy.maxSurge must be 0 (node-agent requires one node-agent per node at a time; see docs/features/sandbox-policy.md, \"do not set maxSurge above 0\"), got %v" $strategy.maxSurge) }}
+{{- end }}
+{{- if and (not (kindIs "invalid" $strategy.type)) (ne (toString $strategy.type) "RollingUpdate") }}
+{{- fail (printf "nodeAgent.updateStrategy.type is always RollingUpdate (with maxSurge 0), got %v" $strategy.type) }}
+{{- end }}
+{{- $maxUnavailable := $strategy.maxUnavailable }}
+{{- if kindIs "invalid" $maxUnavailable }}
+{{- $maxUnavailable = 1 }}
+{{- end }}
+{{- if or (kindIs "int" $maxUnavailable) (kindIs "int64" $maxUnavailable) (kindIs "float64" $maxUnavailable) }}
+{{- if or (lt (float64 $maxUnavailable) 1.0) (gt (float64 $maxUnavailable) 2147483647.0) (ne (float64 $maxUnavailable) (float64 (int64 $maxUnavailable))) }}
+{{- fail (printf "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1%% to 100%%, got %v" $maxUnavailable) }}
+{{- end }}
+{{- $maxUnavailable = int64 $maxUnavailable }}
+{{- else if not (and (kindIs "string" $maxUnavailable) (regexMatch "^([1-9][0-9]?|100)%$" $maxUnavailable)) }}
+{{- fail (printf "nodeAgent.updateStrategy.maxUnavailable must be an integer from 1 to 2147483647 or a percentage from 1%% to 100%%, got %v" $maxUnavailable) }}
+{{- end -}}
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: {{ $maxUnavailable | toJson }}
+{{- end }}
 selector:
   matchLabels:
     {{- include "kubescape-operator.selectorLabels" (dict "Chart" .Chart "Release" .Release "Values" .Values "app" .Values.nodeAgent.name) | nindent 4 }}
