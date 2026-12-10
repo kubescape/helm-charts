@@ -737,7 +737,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | kubescape.volumeMounts | object | `[]` | Additional volumeMounts for Kubescape |
 | kubescapeScheduler.podLabels| object | `{}` | Optional labels to add to the pods |
 | kubescapeScheduler.podAnnotations| object | `{}` | optional map of annotations to be applied to the Pods |
-| kubescapeScheduler.scanSchedule | string | `"0 0 * * *"` | scan schedule frequency. The scheduled scan CronJob is created when `capabilities.configurationScan` is `enable` |
+| kubescapeScheduler.scanSchedule | string | `"0 8 * * *"` | scan schedule frequency. The scheduled scan CronJob is created when `capabilities.configurationScan` is `enable`. Leave the default to get a daily time chosen per cluster from `clusterName`, the namespace and the release name. With the default, an upgrade that can look up the existing CronJob keeps its schedule. Rendering without cluster access, such as `helm template` or Argo CD, cannot look it up and renders the chosen daily time. Any other cron string is used as given and replaces the existing schedule, so set one to pin the time or to keep a custom schedule under Argo CD. |
 | kubescapeScheduler.volumes | object | `[]` | Additional volumes for scan scheduler |
 | kubescapeScheduler.volumeMounts | object | `[]` | Additional volumeMounts for scan scheduler |
 | kubevuln.affinity | object | `{}` | Assign custom [affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) rules to the deployment |
@@ -757,7 +757,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | kubevuln.config.trustedVendors | list | `[]` | Distro identifiers treated as trusted vendors in adaptive mode. Empty uses kubevuln's built-in default set (echo, chainguard, wolfi, minimos). |
 | kubevulnScheduler.podLabels| object | `{}` | Optional labels to add to the pods |
 | kubevulnScheduler.podAnnotations| object | `{}` | optional map of annotations to be applied to the Pods |
-| kubevulnScheduler.scanSchedule | string | `"0 0 * * *"` | scan schedule frequency. The scheduled scan CronJob is created when `capabilities.vulnerabilityScan` is `enable` |
+| kubevulnScheduler.scanSchedule | string | `"0 0 * * *"` | scan schedule frequency. The scheduled scan CronJob is created when `capabilities.vulnerabilityScan` is `enable`. Leave the default to get a daily time chosen per cluster from `clusterName`, the namespace and the release name. With the default, an upgrade that can look up the existing CronJob keeps its schedule. Rendering without cluster access, such as `helm template` or Argo CD, cannot look it up and renders the chosen daily time. Any other cron string is used as given and replaces the existing schedule, so set one to pin the time or to keep a custom schedule under Argo CD. |
 | kubevulnScheduler.volumes | object | `[]` | Additional volumes for scan scheduler |
 | kubevulnScheduler.volumeMounts | object | `[]` | Additional volumeMounts for scan scheduler |
 | operator.affinity | object | `{}` | Assign custom [affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) rules to the deployment |
