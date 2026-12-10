@@ -130,7 +130,7 @@ POST /apis/spdx.softwarecomposition.kubescape.io/v1beta1/namespaces/<namespace>/
 
 The call goes through kube-apiserver with the agent's own token, and storage checks every read against the agent's RBAC, so an agent sees only what it may `get` or `list`. The chart creates two ClusterRoles to bind per namespace:
 
-- `kubescape-mcp-reader`: call the endpoint, read vulnerability manifests and configuration scans
+- `kubescape-mcp-reader`: call the endpoint, read vulnerability manifests, configuration scans and their summaries
 - `kubescape-mcp-runtime-reader`: read container profiles and SBOMs (what containers run and every package in an image)
 
 The tools depend on the storage version. The chart's default (v0.0.382) serves the vulnerability tools (`list_vulnerability_manifests`, `list_vulnerabilities_in_manifest` and `list_vulnerability_matches_for_cve`) and the SBOM tools (`list_sboms` and `list_sbom_packages`). The configuration-scan and container-profile tools come with later releases. The two roles already cover them, so the RoleBindings stay the same when storage is upgraded.
