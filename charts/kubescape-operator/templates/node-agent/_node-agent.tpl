@@ -102,10 +102,11 @@ Parameters:
       fieldPath: metadata.namespace
 {{- /*
 CPU_LIMIT_MILLIS exposes this container's own declared CPU limit, in integer
-millicores, so node-agent can bound Syft's cataloger parallelism for the host
-root-filesystem SBOM scan to the CPU it is actually allowed to use. Without it
-the scan runs at runtime.NumCPU() and CFS-throttles node-agent's own liveness
-endpoint hard enough for kubelet to kill the container.
+millicores, so node-agent can scale Syft's cataloger parallelism for the host
+root-filesystem SBOM scan to max(1, CPU_LIMIT_MILLIS / 1000) instead of Syft's
+uncapped runtime.NumCPU() * 4 default (which CFS-throttled node-agent's
+liveness endpoint enough for kubelet to kill the container). When this env var
+is absent, node-agent falls back to serial parallelism (1) with a WARN log.
 
 The downward API is used instead of reading the cgroup CPU quota in-process
 because node-agent bind-mounts the host's /sys/fs/cgroup over its own, so a
