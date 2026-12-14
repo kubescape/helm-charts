@@ -170,9 +170,21 @@ mounts, and the processor records nothing. This needs a sandbox-gateway release 
 capture config download.
 
 The processor also gets `ACCOUNT_ID` from the cloud secret (`optional`), the tenant on each
-exported record, and sheds inference requests past `sandboxGateway.maxPodRequests` (64) in
+exported record, `CLUSTER_NAME` (`clusterName`), and sheds inference requests past `sandboxGateway.maxPodRequests` (64) in
 flight per pod or `sandboxGateway.maxNodeRequests` (1024) on the node with the provider's own
 overload error.
+
+### Uploads (ARMO processor)
+
+The ARMO processor build uploads captures over OTLP gRPC to `OTEL_EVENTS_EXPORTER_ENDPOINT`,
+the same variables node-agent reads. The chart copies every `OTEL_EVENTS_*` entry of
+`nodeAgent.env` into the processor's env, then adds `sandboxGateway.processor.env`, whose
+entries win by name (for example `GATEWAY_CAPTURE_MAX_TRANSACTIONS_PER_HOUR`). When the result
+sets `OTEL_EVENTS_EXPORTER_ENDPOINT`, the processor also mounts the cloud secret at
+`/etc/credentials` (its account and access key go on each upload); without it the processor
+gets no mount, and the ARMO build logs its captures instead of uploading. The open processor
+reads none of these. To look up the pod behind a capture (UID and labels), the ARMO processor
+does a `get` on pods, which the cluster role grants.
 
 ### Upstream from the pod's network namespace
 
@@ -231,6 +243,7 @@ The gateway's cluster role (`sandboxGateway.name`):
 | `sandboxgatewaynodestatuses/status` | `update` | same |
 | `sandboxpolicies`, `clustersandboxpolicies` | `get`, `list`, `watch` | the processor's and the node view's informers |
 | `pods`, `namespaces` | `list`, `watch` | the node view (pods by `spec.nodeName` field selector) |
+| `pods` | `get` | the ARMO processor's lookup of the pod behind a capture |
 | `nodes` | `get` | the status object's owner reference |
 
 The operator gets:

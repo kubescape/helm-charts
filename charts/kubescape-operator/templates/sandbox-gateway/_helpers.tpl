@@ -32,6 +32,27 @@ sandbox-gateway-trust
 sandbox-gateway-root-ca
 {{- end }}
 
+{{/* The processor's extra env: node-agent's OTEL_EVENTS_* entries (the ARMO exporter reads them as node-agent does), then sandboxGateway.processor.env, which wins by name. */}}
+{{- define "sandboxGateway.processorEnv" -}}
+{{- $own := default list .Values.sandboxGateway.processor.env }}
+{{- $names := list }}
+{{- range $own }}{{ $names = append $names .name }}{{ end }}
+{{- $env := list }}
+{{- range (default list .Values.nodeAgent.env) }}
+{{- if and (hasPrefix "OTEL_EVENTS_" (toString .name)) (not (has .name $names)) }}
+{{- $env = append $env . }}
+{{- end }}
+{{- end }}
+{{- concat $env $own | toYaml }}
+{{- end }}
+
+{{/* "true" when the processor env sets an events endpoint: the ARMO processor then uploads with the access key. */}}
+{{- define "sandboxGateway.processorUploads" -}}
+{{- range . }}
+{{- if and (eq (toString .name) "OTEL_EVENTS_EXPORTER_ENDPOINT") (or .valueFrom (ne (toString (default "" .value)) "")) }}true{{- end }}
+{{- end }}
+{{- end }}
+
 {{/* Fails rendering on a setting the gateway cannot run with. */}}
 {{- define "sandboxGateway.validate" -}}
 {{- if include "sandboxGateway.enabled" . }}

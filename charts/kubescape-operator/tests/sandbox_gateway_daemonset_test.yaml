@@ -417,6 +417,100 @@ tests:
       content:
         name: ACCOUNT_ID
         valueFrom: {secretKeyRef: {name: my-secret, key: account, optional: true}}
+- it: gives the processor the cluster name and no upload env or credentials by default
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].env
+      content: {name: CLUSTER_NAME, value: kind-kind}
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "processor")].env[?(@.name == "OTEL_EVENTS_EXPORTER_ENDPOINT")]
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
+  - notExists:
+      path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
+- it: copies node-agent's OTEL_EVENTS_* env to the processor and mounts the credentials to upload
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.env:
+    - {name: IGNORERULEBINDINGS, value: true}
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+    - {name: OTEL_EVENTS_SANDBOX_GATING, value: "true"}
+    - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "signoz:4317"}
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].env
+      value:
+      - name: NODE_NAME
+        valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+      - {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}
+      - name: ACCOUNT_ID
+        valueFrom: {secretKeyRef: {name: cloud-secret, key: account, optional: true}}
+      - {name: CLUSTER_NAME, value: kind-kind}
+      - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+      - {name: OTEL_EVENTS_SANDBOX_GATING, value: "true"}
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
+      value: {name: cloud-secret, mountPath: /etc/credentials, readOnly: true}
+  - equal:
+      path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
+      value: {name: cloud-secret, secret: {secretName: cloud-secret}}
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts[?(@.name == "cloud-secret")]
+- it: lets processor.env override node-agent's entry by name and add its own
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.env:
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+    - {name: OTEL_EVENTS_SANDBOX_GATING, value: "true"}
+    sandboxGateway.processor.env:
+    - {name: OTEL_EVENTS_SANDBOX_GATING, value: "false"}
+    - {name: GATEWAY_CAPTURE_MAX_TRANSACTIONS_PER_HOUR, value: 100}
+    - name: OTEL_EVENTS_SANDBOX_LABEL
+      valueFrom: {configMapKeyRef: {name: labels, key: sandbox}}
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].env
+      value:
+      - name: NODE_NAME
+        valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+      - {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}
+      - name: ACCOUNT_ID
+        valueFrom: {secretKeyRef: {name: cloud-secret, key: account, optional: true}}
+      - {name: CLUSTER_NAME, value: kind-kind}
+      - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+      - {name: OTEL_EVENTS_SANDBOX_GATING, value: "false"}
+      - {name: GATEWAY_CAPTURE_MAX_TRANSACTIONS_PER_HOUR, value: "100"}
+      - name: OTEL_EVENTS_SANDBOX_LABEL
+        valueFrom: {configMapKeyRef: {name: labels, key: sandbox}}
+- it: mounts the credentials for an endpoint set only on the processor
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    credentials.cloudSecret: my-secret
+    sandboxGateway.processor.env:
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
+      value: {name: cloud-secret, mountPath: /etc/credentials, readOnly: true}
+  - equal:
+      path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
+      value: {name: cloud-secret, secret: {secretName: my-secret}}
+- it: mounts no credentials for an empty endpoint
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.env:
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+    sandboxGateway.processor.env:
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: ""}
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].env[?(@.name == "OTEL_EVENTS_EXPORTER_ENDPOINT")]
+      value: {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: ""}
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
+  - notExists:
+      path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
 - it: fails on a report receiver URL that is not https
   template: sandbox-gateway/daemonset.yaml
   set:

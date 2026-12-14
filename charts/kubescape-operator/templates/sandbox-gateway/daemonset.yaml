@@ -5,6 +5,8 @@
 {{- $drain := include "sandboxGateway.drainSeconds" . | int }}
 {{- $capture := $gw.captureConfig.reportReceiverUrl }}
 {{- $netns := include "sandboxGateway.netnsUpstream" . }}
+{{- $procEnv := include "sandboxGateway.processorEnv" . | fromYamlArray }}
+{{- $upload := include "sandboxGateway.processorUploads" $procEnv }}
 {{- $labels := dict "Chart" .Chart "Release" .Release "Values" .Values "app" $gw.name "tier" .Values.global.namespaceTier }}
 apiVersion: apps/v1
 kind: DaemonSet
@@ -260,6 +262,18 @@ spec:
                   name: {{ $components.cloudSecret.name }}
                   key: account
                   optional: true
+            - name: CLUSTER_NAME
+              value: {{ .Values.clusterName | quote }}
+            {{- range $procEnv }}
+            - name: {{ .name }}
+              {{- if not (kindIs "invalid" .value) }}
+              value: {{ include "kubescape-operator.envValue" .value }}
+              {{- end }}
+              {{- with .valueFrom }}
+              valueFrom:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+            {{- end }}
           # node-agent gives this group read on the two maps it opens (sandboxPolicyGatewayProcessorGID). BPF stays in the
           # bounding set only (non-root, no escalation): the runtime's seccomp profile allows bpf(2) only with it there.
           securityContext:
@@ -287,6 +301,12 @@ spec:
             {{- if $capture }}
             - name: capture
               mountPath: /run/sandbox-gateway-capture
+              readOnly: true
+            {{- end }}
+            {{- if $upload }}
+            # The access key the uploads are sent with, only when an events endpoint is set.
+            - name: cloud-secret
+              mountPath: /etc/credentials
               readOnly: true
             {{- end }}
       # Wherever node-agent runs: its own scheduling, then node-agent's, then customScheduling.
@@ -368,6 +388,8 @@ spec:
             items:
               - key: clusterData
                 path: clusterData.json
+        {{- end }}
+        {{- if or $capture $upload }}
         - name: cloud-secret
           secret:
             secretName: {{ $components.cloudSecret.name }}
