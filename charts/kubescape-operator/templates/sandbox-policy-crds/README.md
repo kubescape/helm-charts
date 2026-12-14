@@ -31,6 +31,11 @@ helm template sandbox-review charts/kubescape-operator \
   --namespace sandbox-review-ns --kube-version 1.28.15 > /tmp/sandbox-chart.yaml
 ```
 
+`scripts/sandbox-crds/check-sync.py` (Python 3 with PyYAML) compares each chart CRD's parsed
+`.spec` with kubescape/storage at `--ref` (default `main`), or a local checkout with
+`--storage-dir`, and exits 1 with a diff on drift. Run it after a storage change to a sandbox
+CRD: a field missing here is pruned by the API server (storage #560's `bypass` report was).
+
 No `--include-crds` is needed. Compare parsed YAML, not source bytes: select the
 five rendered CRDs by `metadata.name`, assert exactly one of each, and compare each
 entire `.spec` with its corresponding canonical storage manifest for exact
