@@ -53,15 +53,19 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
   bpffs root is 0700 and holds node-agent's other pins. node-agent's config gets
   `sandboxPolicyGatewayProcessorGID: 65532`, the processor's `runAsGroup` (both from the
   `sandboxGateway.processorGID` helper): node-agent gives that group search on the directory,
-  read on `conns` and `bindings` (every other pin stays 0600) and the lookup socket. The
-  processor holds no capability: since Linux 5.19, `kernel.unprivileged_bpf_disabled` refuses
-  only map creation and program loading, and opening a pin read-only needs only the file's read
-  permission. (A capability added to a non-root container is not effective anyway: it stays in
-  the bounding set.)
-- No container, init containers included, is privileged or holds `NET_RAW`, `NET_ADMIN`, `BPF`
-  or `SYS_ADMIN`: node-agent counts the gateway as down while one could (its outbound limit on
-  the gateway pod sits on the cgroup socket hooks, and an init container ran before the limit
-  was attached). The `dirs` init container keeps only `CHOWN` and `FOWNER`.
+  read on `conns` and `bindings` (every other pin stays 0600) and the lookup socket. The kernel
+  asks no capability to open a pin read-only (since Linux 5.19,
+  `kernel.unprivileged_bpf_disabled` refuses only map creation and program loading), but the
+  runtime's default seccomp profile allows `bpf(2)` only with `CAP_BPF` or `CAP_SYS_ADMIN` in
+  the bounding set. So the processor adds `BPF`, and keeps it in the bounding set only: it runs
+  as 65532 with `allowPrivilegeEscalation: false`, so neither setuid nor a file capability can
+  raise it, and runtimes set no ambient capabilities.
+- No container, init containers included, is privileged or holds `NET_RAW`, `NET_ADMIN`,
+  `SYS_ADMIN`, `SYS_MODULE`, or `BPF` other than bounding-only as above: node-agent counts the
+  gateway as down while one could (its outbound limit on the gateway pod sits on the cgroup
+  socket hooks, and an init container ran before the limit was attached). The same goes for a
+  container that mounts the host bpffs without an explicit non-root user and
+  `allowPrivilegeEscalation: false`. The `dirs` init container keeps only `CHOWN` and `FOWNER`.
   `netnsUpstream.enabled` gives Envoy `SYS_ADMIN`, so with it node-agent counts the gateway as
   down.
 - Debug servers are off (`--debug-addr=`). No container declares a port and no Service exposes
@@ -73,7 +77,10 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
   `customScheduling.priorityClassName`, like node-agent. An empty `sandboxGateway.nodeSelector`,
   `tolerations` or `affinity` falls back to node-agent's (`nodeAgent.*`), then to the
   `customScheduling` one, as node-agent's own does, so the gateway runs on every node node-agent
-  runs on, not only where `customScheduling` places the control plane. With the start gate's
+  runs on, not only where `customScheduling` places the control plane. The default
+  `sandboxGateway.nodeSelector` is `kubernetes.io/os: linux`; with node-agent's autoscaler or
+  per-group DaemonSets the gateway still runs on every Linux node, so it can land where no
+  node-agent runs: nothing is redirected to it there. With the start gate's
   `startupTaint`, the gateway tolerates that taint too, like node-agent.
 
 ### Envoy

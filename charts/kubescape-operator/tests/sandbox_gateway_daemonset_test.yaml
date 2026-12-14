@@ -103,7 +103,7 @@ tests:
   - equal:
       path: spec.template.spec.terminationGracePeriodSeconds
       value: 135
-- it: holds no capability node-agent counts as escaping the outbound limit (node-agent sets tcp_migrate_req)
+- it: holds nothing node-agent counts as escaping the outbound limit (node-agent sets tcp_migrate_req)
   template: sandbox-gateway/daemonset.yaml
   asserts:
   - notExists:
@@ -119,7 +119,19 @@ tests:
       path: spec.template.spec.containers[*].securityContext.capabilities.drop
       value: [ALL]
   - notExists:
-      path: spec.template.spec.containers[*].securityContext.capabilities.add
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext.capabilities.add
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].securityContext.capabilities.add
+  # BPF only in the processor's bounding set, for the seccomp profile: node-agent does not count it there.
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.capabilities.add
+      value: [BPF]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.allowPrivilegeEscalation
+      value: false
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.runAsUser
+      value: 65532
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "drain-helper")].securityContext.capabilities
       value: {drop: [ALL]}
@@ -171,7 +183,7 @@ tests:
       content:
         name: admin
         emptyDir: {}
-- it: runs the node controller and the processor as 65532 with the socket group and no capability
+- it: runs the node controller and the processor as 65532 with the socket group, BPF bounding-only on the processor
   template: sandbox-gateway/daemonset.yaml
   asserts:
   - equal:
@@ -192,6 +204,7 @@ tests:
         readOnlyRootFilesystem: true
         capabilities:
           drop: [ALL]
+          add: [BPF]
   - contains:
       path: spec.template.spec.containers[?(@.name == "node-controller")].env
       content: {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}

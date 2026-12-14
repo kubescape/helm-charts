@@ -260,7 +260,8 @@ spec:
                   name: {{ $components.cloudSecret.name }}
                   key: account
                   optional: true
-          # No capability: node-agent gives this group read on the two maps it opens (sandboxPolicyGatewayProcessorGID).
+          # node-agent gives this group read on the two maps it opens (sandboxPolicyGatewayProcessorGID). BPF stays in the
+          # bounding set only (non-root, no escalation): the runtime's seccomp profile allows bpf(2) only with it there.
           securityContext:
             runAsUser: 65532
             runAsGroup: {{ include "sandboxGateway.processorGID" . }}
@@ -268,6 +269,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+              add: ["BPF"]
           lifecycle:
             # Stay up while Envoy drains.
             preStop:
