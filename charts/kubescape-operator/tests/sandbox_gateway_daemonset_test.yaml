@@ -551,6 +551,73 @@ tests:
   - equal:
       path: spec.template.spec.nodeSelector
       value: {kubernetes.io/os: linux}
+- it: takes node-agent's nodeSelector when only node-agent's is set
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.nodeSelector.pool: agents
+  asserts:
+  - equal:
+      path: spec.template.spec.nodeSelector
+      value: {kubernetes.io/os: linux, pool: agents}
+- it: inherits only the node affinity of node-agent's affinity
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions: [{key: pool, operator: In, values: [agents]}]
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app.kubernetes.io/component: node-agent}
+          topologyKey: kubernetes.io/hostname
+      podAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app: other}
+          topologyKey: kubernetes.io/hostname
+  asserts:
+  - equal:
+      path: spec.template.spec.affinity
+      value:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions: [{key: pool, operator: In, values: [agents]}]
+- it: sets no affinity when node-agent's has no node affinity
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.affinity:
+      nodeAffinity: null
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app.kubernetes.io/component: node-agent}
+          topologyKey: kubernetes.io/hostname
+  asserts:
+  - notExists:
+      path: spec.template.spec.affinity
+- it: keeps its own affinity in full
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions: [{key: pool, operator: In, values: [gw]}]
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app: noisy}
+          topologyKey: kubernetes.io/hostname
+  asserts:
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels
+      value: {app: noisy}
+  - equal:
+      path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].values
+      value: [gw]
 - it: takes node-agent's Linux affinity and no tolerations by default
   template: sandbox-gateway/daemonset.yaml
   asserts:

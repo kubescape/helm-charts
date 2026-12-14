@@ -16,9 +16,13 @@ It needs:
   the operator's admission server serves the trust webhook with its certificate, and the
   `initContainer` strategy patches the caBundle of the validating webhook only;
 - Kubernetes 1.30 or later (the native `sleep` preStop action);
-- Linux 5.14 or later on the gateway nodes for `net.ipv4.tcp_migrate_req`, which node-agent sets
-  (see "Upgrades that drain"); on an older kernel node-agent reports it and upgrades reset queued
-  connections;
+- Linux 5.19 or later on the gateway nodes (or a kernel with that change backported) where
+  `kernel.unprivileged_bpf_disabled` is non-zero, the default on most distributions: up to 5.18
+  the kernel refuses every `bpf(2)` command to a process without `CAP_BPF` in effect, opening a
+  pin read-only included, so the processor exits with "operation not permitted". EKS Amazon
+  Linux 2023 kernels are 6.1 or later. `net.ipv4.tcp_migrate_req`, which node-agent sets (see
+  "Upgrades that drain"), needs 5.14; on an older kernel node-agent reports it and upgrades reset
+  queued connections;
 - tags for the node controller, processor and drain helper images
   (`sandboxGateway.*.image.tag`), which have no published release yet;
 - a memory limit on the Envoy container (`sandboxGateway.envoy.resources.limits.memory`);
@@ -57,9 +61,12 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
   asks no capability to open a pin read-only (since Linux 5.19,
   `kernel.unprivileged_bpf_disabled` refuses only map creation and program loading), but the
   runtime's default seccomp profile allows `bpf(2)` only with `CAP_BPF` or `CAP_SYS_ADMIN` in
-  the bounding set. So the processor adds `BPF`, and keeps it in the bounding set only: it runs
-  as 65532 with `allowPrivilegeEscalation: false`, so neither setuid nor a file capability can
-  raise it, and runtimes set no ambient capabilities.
+  the bounding set. So the processor adds `BPF`. It runs as 65532 with
+  `allowPrivilegeEscalation: false` and the image has no file capabilities, so `CAP_BPF` is never
+  in effect: runtimes set no ambient capabilities. A file capability would raise it, even with
+  `no_new_privs`, because the runtime puts an added capability in the permitted set too; even then
+  it reaches only the two maps, and node-agent makes `bindings` read-only to programs as well
+  (see node-agent's docs/features/sandbox-http-gateway-redirect.md, "Capabilities").
 - No container, init containers included, is privileged or holds `NET_RAW`, `NET_ADMIN`,
   `SYS_ADMIN`, `SYS_MODULE`, or `BPF` other than bounding-only as above: node-agent counts the
   gateway as down while one could (its outbound limit on the gateway pod sits on the cgroup
@@ -77,10 +84,13 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
   `customScheduling.priorityClassName`, like node-agent. An empty `sandboxGateway.nodeSelector`,
   `tolerations` or `affinity` falls back to node-agent's (`nodeAgent.*`), then to the
   `customScheduling` one, as node-agent's own does, so the gateway runs on every node node-agent
-  runs on, not only where `customScheduling` places the control plane. The default
-  `sandboxGateway.nodeSelector` is `kubernetes.io/os: linux`; with node-agent's autoscaler or
-  per-group DaemonSets the gateway still runs on every Linux node, so it can land where no
-  node-agent runs: nothing is redirected to it there. With the start gate's
+  runs on, not only where `customScheduling` places the control plane. All three default to
+  empty. Of an inherited affinity only `nodeAffinity` is kept: a `podAffinity` or
+  `podAntiAffinity` written for node-agent (say, one node-agent per hostname) could keep the
+  gateway off node-agent's own node. A `sandboxGateway.affinity` is used as set. With
+  node-agent's autoscaler or per-group DaemonSets the gateway takes `nodeAgent.nodeSelector` and
+  `nodeAgent.affinity`, not each group's, so it can land where no node-agent runs: nothing is
+  redirected to it there. With the start gate's
   `startupTaint`, the gateway tolerates that taint too, like node-agent.
 
 ### Envoy

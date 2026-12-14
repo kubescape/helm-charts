@@ -294,7 +294,14 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with (coalesce $gw.affinity .Values.nodeAgent.affinity .Values.customScheduling.affinity) }}
+      {{- /* Only the node affinity is inherited: inter-pod rules written for node-agent could keep the gateway off node-agent's own node. */}}
+      {{- $affinity := $gw.affinity }}
+      {{- if not $affinity }}
+      {{- with (coalesce .Values.nodeAgent.affinity .Values.customScheduling.affinity | default dict).nodeAffinity }}
+      {{- $affinity = dict "nodeAffinity" . }}
+      {{- end }}
+      {{- end }}
+      {{- with $affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
