@@ -140,8 +140,9 @@ The surge pod needs a free slot on its node, CPU and the pods-per-node limit bot
 node the default `kubescape-critical` class (`PreemptLowerPriority`) lets the scheduler evict a
 lower-priority pod for it, once per upgrade on each full node. A class that cannot preempt
 (`preemptionPolicy: Never`, or no class) leaves the surge pod `Pending`: the old pod keeps
-serving, but the rollout stops at that node until room appears or the old pod is deleted by
-hand. The escape hatch is `sandboxGateway.updateStrategy` `maxSurge: 0, maxUnavailable: 1`:
+serving, but the rollout stops at that node until room appears. Deleting the old pod by hand
+frees the slot but opens the same fail-open window as the in-place rollout below, so in enforce
+free capacity instead. The escape hatch is `sandboxGateway.updateStrategy` `maxSurge: 0, maxUnavailable: 1`:
 each pod is replaced in place and needs no slot, but the node's gateway is down while the new
 pod starts, so node-agent's gate fails open there and reports it. That is acceptable in audit
 only: a drain without that window is the condition for enforce and for offering `deny`.
@@ -329,5 +330,6 @@ probes, and the gate flapped open, sending connections direct. So with sandbox p
 gateway on, the chart raises node-agent's default CPU limit (not its request):
 `nodeAgent.resources.limits.cpu` `500m` to `1000m`, and in autoscaler mode
 `nodeAgent.autoscaler.resourcePercentages.limitCPU` `5` to `25` (about 1 CPU on 4 CPUs, capped
-by `maxResources.cpu`). A value you set is kept. The operator clamps limits with the same
+by `maxResources.cpu`). Any other value is kept; an explicit `500m` or `5` cannot be told from
+the default and is raised too. The operator clamps limits with the same
 `minResources` as requests, so a fixed floor for the limit alone needs an operator change.

@@ -21,7 +21,7 @@ limits:
 {{- else }}
 {{- $resources := deepCopy (default dict .resources) }}
 {{- /* Sandbox policy: the chart's default CPU limit is raised (see node-agent.sandboxCPU); any other value is kept. */}}
-{{- if and (include "node-agent.sandboxCPU" .) (eq (toString (dig "limits" "cpu" "" $resources)) "500m") }}
+{{- if and (include "node-agent.sandboxCPU" .) (kindIs "map" $resources.limits) (eq (toString (get (default dict $resources.limits) "cpu")) "500m") }}
 {{- $_ := set $resources.limits "cpu" "1000m" }}
 {{- end }}
 {{ toYaml $resources | trim }}

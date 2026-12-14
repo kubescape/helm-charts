@@ -91,3 +91,20 @@ tests:
       - matchRegex:
           path: data["daemonset-template.yaml"]
           pattern: 'cpu: "\{\{ \.Resources\.Limits\.CPU \}\}"'
+
+  - it: renders a multipleDaemonSets entry with null limits under sandbox policy
+    template: node-agent/daemonsets.yaml
+    set:
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.multipleDaemonSets.enabled: true
+      nodeAgent.multipleDaemonSets.configurations:
+        - nodeSelector: {pool: a}
+          resources:
+            requests: {cpu: 100m, memory: 180Mi}
+            limits: null
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].resources.limits.cpu
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].resources.requests
+          value: {cpu: 100m, memory: 180Mi}
