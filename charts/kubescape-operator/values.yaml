@@ -918,7 +918,7 @@ storage:
 
 # Sandbox gateway; see capabilities.sandboxGateway.
 sandboxGateway:
-  # Needs Linux 5.14+ nodes (net.ipv4.tcp_migrate_req) and an operator image newer than v0.2.279.
+  # Needs an operator image newer than v0.2.279, and a node-agent that sets net.ipv4.tcp_migrate_req and gives the processor's group (65532) its maps.
   # -- name of the gateway DaemonSet, service account, cluster role and binding; also its pods' component label
   name: sandbox-gateway
 
@@ -992,7 +992,7 @@ sandboxGateway:
     # The memory limit is required: Envoy's heap limit is set to 80% of it at start.
     resources:
       requests:
-        cpu: 100m
+        cpu: 50m
         memory: 128Mi
       limits:
         memory: 512Mi
@@ -1006,7 +1006,7 @@ sandboxGateway:
       pullPolicy: IfNotPresent
     resources:
       requests:
-        cpu: 50m
+        cpu: 20m
         memory: 64Mi
       limits:
         memory: 256Mi
@@ -1020,7 +1020,7 @@ sandboxGateway:
       pullPolicy: IfNotPresent
     resources:
       requests:
-        cpu: 50m
+        cpu: 20m
         memory: 64Mi
       limits:
         memory: 256Mi
@@ -1033,7 +1033,7 @@ sandboxGateway:
       tag: ""
       pullPolicy: IfNotPresent
 
-  # Resources of the sysctl, dirs and drain-helper init containers.
+  # Resources of the dirs and drain-helper init containers.
   initContainers:
     resources:
       requests:
@@ -1042,7 +1042,8 @@ sandboxGateway:
       limits:
         memory: 64Mi
 
-  # Empty nodeSelector, tolerations, affinity and priorityClassName fall back to customScheduling (priorityClassName to kubescape-critical first, like node-agent).
+  # Empty nodeSelector, tolerations and affinity fall back to nodeAgent's, then customScheduling's, so the gateway runs wherever node-agent does
+  # (plus the start gate's taint, like node-agent). An empty priorityClassName falls back to kubescape-critical, then customScheduling's, like node-agent.
   nodeSelector:
     kubernetes.io/os: linux
   tolerations: []

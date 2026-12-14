@@ -53,18 +53,6 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # Node-wide (pod sysctls are refused on the host network): queued connections move to the new Envoy.
-        - name: sysctl
-          image: "{{ $gw.envoy.image.repository }}:{{ $gw.envoy.image.tag }}"
-          imagePullPolicy: {{ $gw.envoy.image.pullPolicy }}
-          command: ["sh", "-c", "if [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ]; then echo 'sandbox-gateway: node kernel has no net.ipv4.tcp_migrate_req (Linux 5.14 or later required); upgrades would reset queued connections' >&2; exit 1; fi; sysctl -w net.ipv4.tcp_migrate_req=1"]
-          terminationMessagePolicy: FallbackToLogsOnError
-          securityContext:
-            privileged: true
-            runAsUser: 0
-            readOnlyRootFilesystem: true
-          resources:
-            {{- toYaml $gw.initContainers.resources | nindent 12 }}
         # Socket directory shared by both generations: owner 65532, group 101; admin socket directory: Envoy's.
         - name: dirs
           image: "{{ $gw.envoy.image.repository }}:{{ $gw.envoy.image.tag }}"
@@ -253,6 +241,7 @@ spec:
             - --max-pod-requests={{ $gw.maxPodRequests | int }}
             - --max-node-requests={{ $gw.maxNodeRequests | int }}
             - --otlp-endpoint={{ $gw.otlpEndpoint }}
+            - --maps-dir=/sandbox-bpf
             {{- if $capture }}
             - --capture-config=/run/sandbox-gateway-capture/config.json
             {{- end }}
@@ -271,14 +260,14 @@ spec:
                   name: {{ $components.cloudSecret.name }}
                   key: account
                   optional: true
+          # No capability: node-agent gives this group read on the two maps it opens (sandboxPolicyGatewayProcessorGID).
           securityContext:
             runAsUser: 65532
-            runAsGroup: 65532
+            runAsGroup: {{ include "sandboxGateway.processorGID" . }}
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-              add: ["BPF"]
           lifecycle:
             # Stay up while Envoy drains.
             preStop:
@@ -289,23 +278,32 @@ spec:
           volumeMounts:
             - name: run
               mountPath: /run/kubescape-sandbox
+            # Only node-agent's redirect pin directory: the bpffs root is 0700 and holds node-agent's other pins.
             - name: bpf
-              mountPath: /sys/fs/bpf
+              mountPath: /sandbox-bpf
               readOnly: true
             {{- if $capture }}
             - name: capture
               mountPath: /run/sandbox-gateway-capture
               readOnly: true
             {{- end }}
-      {{- with (default .Values.customScheduling.nodeSelector $gw.nodeSelector) }}
+      # Wherever node-agent runs: its own scheduling, then node-agent's, then customScheduling.
+      {{- with (coalesce $gw.nodeSelector .Values.nodeAgent.nodeSelector .Values.customScheduling.nodeSelector) }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with (default .Values.customScheduling.affinity $gw.affinity) }}
+      {{- with (coalesce $gw.affinity .Values.nodeAgent.affinity .Values.customScheduling.affinity) }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with (default .Values.customScheduling.tolerations $gw.tolerations) }}
+      {{- $tolerations := coalesce $gw.tolerations .Values.nodeAgent.tolerations .Values.customScheduling.tolerations | default list }}
+      {{- $startGate := dig "sandboxPolicy" "startGate" dict (default dict .Values.nodeAgent) }}
+      {{- $startupTaint := default dict $startGate.startupTaint }}
+      {{- if and (dig "sandboxPolicy" "enabled" false (default dict .Values.nodeAgent)) $startupTaint.enabled }}
+      {{- /* Like node-agent: up on a node that still carries the start gate's taint. */}}
+      {{- $tolerations = append $tolerations (dict "key" $startupTaint.key "operator" "Exists" "effect" "NoSchedule") }}
+      {{- end }}
+      {{- with $tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -314,9 +312,10 @@ spec:
           hostPath:
             path: /run/kubescape-sandbox
             type: DirectoryOrCreate
+        # node-agent creates it when the redirect starts; the pod waits for it.
         - name: bpf
           hostPath:
-            path: /sys/fs/bpf
+            path: {{ include "sandboxGateway.pinDir" . }}
             type: Directory
         {{- if $netns }}
         - name: netns

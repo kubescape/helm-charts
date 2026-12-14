@@ -347,6 +347,15 @@ matches the snapshot:
             kubescape.io/ignore: "true"
             tier: ks-control-plane
         spec:
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/os
+                        operator: In
+                        values:
+                          - linux
           containers:
             - args:
                 - --service-node
@@ -385,7 +394,7 @@ matches the snapshot:
                 limits:
                   memory: 512Mi
                 requests:
-                  cpu: 100m
+                  cpu: 50m
                   memory: 128Mi
               securityContext:
                 allowPrivilegeEscalation: false
@@ -436,7 +445,7 @@ matches the snapshot:
                 limits:
                   memory: 256Mi
                 requests:
-                  cpu: 50m
+                  cpu: 20m
                   memory: 64Mi
               securityContext:
                 allowPrivilegeEscalation: false
@@ -462,6 +471,7 @@ matches the snapshot:
                 - --max-pod-requests=64
                 - --max-node-requests=1024
                 - --otlp-endpoint=
+                - --maps-dir=/sandbox-bpf
                 - --debug-addr=
               env:
                 - name: NODE_NAME
@@ -487,13 +497,11 @@ matches the snapshot:
                 limits:
                   memory: 256Mi
                 requests:
-                  cpu: 50m
+                  cpu: 20m
                   memory: 64Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
-                  add:
-                    - BPF
                   drop:
                     - ALL
                 readOnlyRootFilesystem: true
@@ -502,30 +510,12 @@ matches the snapshot:
               volumeMounts:
                 - mountPath: /run/kubescape-sandbox
                   name: run
-                - mountPath: /sys/fs/bpf
+                - mountPath: /sandbox-bpf
                   name: bpf
                   readOnly: true
           dnsPolicy: ClusterFirstWithHostNet
           hostNetwork: true
           initContainers:
-            - command:
-                - sh
-                - -c
-                - 'if [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ]; then echo ''sandbox-gateway: node kernel has no net.ipv4.tcp_migrate_req (Linux 5.14 or later required); upgrades would reset queued connections'' >&2; exit 1; fi; sysctl -w net.ipv4.tcp_migrate_req=1'
-              image: envoyproxy/envoy:v1.40.2
-              imagePullPolicy: IfNotPresent
-              name: sysctl
-              resources:
-                limits:
-                  memory: 64Mi
-                requests:
-                  cpu: 10m
-                  memory: 16Mi
-              securityContext:
-                privileged: true
-                readOnlyRootFilesystem: true
-                runAsUser: 0
-              terminationMessagePolicy: FallbackToLogsOnError
             - command:
                 - sh
                 - -c
@@ -596,7 +586,7 @@ matches the snapshot:
                 type: DirectoryOrCreate
               name: run
             - hostPath:
-                path: /sys/fs/bpf
+                path: /sys/fs/bpf/kubescape-sandbox/http
                 type: Directory
               name: bpf
             - emptyDir: {}

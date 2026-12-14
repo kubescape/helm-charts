@@ -12,6 +12,16 @@
 /run/kubescape-sandbox/netns
 {{- end }}
 
+{{/* node-agent's redirect pin directory on the host bpffs; the processor mounts only it. */}}
+{{- define "sandboxGateway.pinDir" -}}
+/sys/fs/bpf/kubescape-sandbox/http
+{{- end }}
+
+{{/* The processor's group: node-agent gives it read on conns and bindings and the lookup socket. */}}
+{{- define "sandboxGateway.processorGID" -}}
+65532
+{{- end }}
+
 {{/* The operator's trust ConfigMap; node-agent and the operator use this fixed name. */}}
 {{- define "sandboxGateway.trustConfigMap" -}}
 sandbox-gateway-trust
