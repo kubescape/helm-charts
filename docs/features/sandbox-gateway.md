@@ -322,3 +322,12 @@ With the capability on, a `sandboxPolicyGateway*` key in `nodeAgent.config.extra
 rendering, since the chart writes those keys itself.
 
 node-agent's NetworkPolicy (with `createEgressRules`) allows TCP `sandboxGateway.healthPort`.
+
+node-agent probes the gateway every 500 ms with a 400 ms timeout. In the dev E2E, node-agent at
+the autoscaler's 5% CPU limit (200m on a 4-CPU node) was throttled in 96% of CFS periods, missed
+probes, and the gate flapped open, sending connections direct. So with sandbox policy or the
+gateway on, the chart raises node-agent's default CPU limit (not its request):
+`nodeAgent.resources.limits.cpu` `500m` to `1000m`, and in autoscaler mode
+`nodeAgent.autoscaler.resourcePercentages.limitCPU` `5` to `25` (about 1 CPU on 4 CPUs, capped
+by `maxResources.cpu`). A value you set is kept. The operator clamps limits with the same
+`minResources` as requests, so a fixed floor for the limit alone needs an operator change.

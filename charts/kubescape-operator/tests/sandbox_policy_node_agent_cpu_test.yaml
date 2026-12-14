@@ -1,0 +1,93 @@
+suite: Sandbox policy node-agent CPU limit
+capabilities:
+  apiVersions:
+    - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+tests:
+  - it: keeps the 500m default limit without sandbox policy
+    template: node-agent/daemonset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].resources
+          value:
+            requests: {cpu: 100m, memory: 180Mi}
+            limits: {cpu: 500m, memory: 1400Mi}
+
+  - it: raises the default limit to 1000m with sandbox policy, request unchanged
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].resources
+          value:
+            requests: {cpu: 100m, memory: 180Mi}
+            limits: {cpu: 1000m, memory: 1400Mi}
+
+  - it: raises the default limit with the sandbox gateway on
+    template: node-agent/daemonset.yaml
+    set:
+      capabilities.sandboxGateway: enable
+      sandboxGateway.nodeController.image.tag: v0.0.1
+      sandboxGateway.processor.image.tag: v0.0.1
+      sandboxGateway.drainHelper.image.tag: v0.0.1
+      operator.image.tag: v0.2.280
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].resources.limits.cpu
+          value: 1000m
+
+  - it: keeps a user-set limit with sandbox policy
+    template: node-agent/daemonset.yaml
+    set:
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.resources.limits.cpu: 750m
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].resources.limits.cpu
+          value: 750m
+
+  - it: keeps the 5% autoscaler limit without sandbox policy
+    template: operator/configmap.yaml
+    set:
+      nodeAgent.autoscaler.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"limitCPU": 5,'
+
+  - it: raises the 5% autoscaler limit to 25% with sandbox policy, requests unchanged
+    template: operator/configmap.yaml
+    set:
+      nodeAgent.autoscaler.enabled: true
+      nodeAgent.sandboxPolicy.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"requestCPU": 2,\s*"requestMemory": 2,\s*"limitCPU": 25,\s*"limitMemory": 5'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"minResources": \{\s*"cpu": "100m",'
+
+  - it: keeps a user-set autoscaler limit percentage with sandbox policy
+    template: operator/configmap.yaml
+    set:
+      nodeAgent.autoscaler.enabled: true
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.autoscaler.resourcePercentages.limitCPU: 7
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"limitCPU": 7,'
+
+  - it: leaves the operator's computed limit in the autoscaler template
+    template: node-agent/template-configmap.yaml
+    set:
+      nodeAgent.autoscaler.enabled: true
+      nodeAgent.sandboxPolicy.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["daemonset-template.yaml"]
+          pattern: 'cpu: "\{\{ \.Resources\.Limits\.CPU \}\}"'
