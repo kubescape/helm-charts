@@ -84,6 +84,9 @@ sandbox-gateway-root-ca
 {{- if not (dig "limits" "memory" "" (default dict $gw.envoy.resources)) }}
 {{- fail "sandboxGateway.envoy.resources.limits.memory is required (Envoy's heap limit is set from it at start)" }}
 {{- end }}
+{{- if and (eq (toString $gw.updateStrategy.maxSurge) "0") (eq (toString $gw.updateStrategy.maxUnavailable) "0") }}
+{{- fail "sandboxGateway.updateStrategy: maxSurge and maxUnavailable cannot both be 0 (surge: maxSurge 1, maxUnavailable 0; in place: maxSurge 0, maxUnavailable 1)" }}
+{{- end }}
 {{- if lt (int $gw.drainSeconds) 1 }}
 {{- fail "sandboxGateway.drainSeconds must be a positive number of seconds" }}
 {{- end }}

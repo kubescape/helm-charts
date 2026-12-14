@@ -511,6 +511,23 @@ tests:
       path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
   - notExists:
       path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
+- it: renders the in-place escape hatch
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.updateStrategy.maxSurge: 0
+    sandboxGateway.updateStrategy.maxUnavailable: 1
+  asserts:
+  - equal:
+      path: spec.updateStrategy.rollingUpdate
+      value: {maxSurge: 0, maxUnavailable: 1}
+- it: fails when maxSurge and maxUnavailable are both 0
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.updateStrategy.maxSurge: 0
+    sandboxGateway.updateStrategy.maxUnavailable: 0
+  asserts:
+  - failedTemplate:
+      errorPattern: maxSurge and maxUnavailable cannot both be 0
 - it: fails on a report receiver URL that is not https
   template: sandbox-gateway/daemonset.yaml
   set:

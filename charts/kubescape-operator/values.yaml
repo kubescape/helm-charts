@@ -929,7 +929,11 @@ sandboxGateway:
   # Longest call kept across an upgrade: Envoy drains this long before it exits.
   drainSeconds: 30
   updateStrategy:
-    # A surge rollout: the new pod listens beside the old one before the old one drains.
+    # A surge rollout: the new pod listens beside the old one before the old one drains, so an upgrade drops nothing.
+    # On a full node the surge pod needs a slot: the default kubescape-critical class preempts a lower-priority pod for it;
+    # with a class that cannot preempt (preemptionPolicy: Never, or no class), it stays Pending and the rollout stops there.
+    # Escape hatch, audit only: maxSurge: 0 and maxUnavailable: 1 replace each pod in place, needing no slot,
+    # at the cost of a reported fail-open window on each node while its new pod starts.
     maxSurge: 1
     maxUnavailable: 0
 

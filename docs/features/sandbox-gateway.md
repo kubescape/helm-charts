@@ -136,6 +136,17 @@ health gate sees as a gateway outage. The chart rolls with `maxSurge: 1, maxUnav
 A stream longer than the drain time is cut at the deadline. With `maxSurge: 1` nodes roll one
 at a time, about drain + 15 s each.
 
+The surge pod needs a free slot on its node, CPU and the pods-per-node limit both. On a full
+node the default `kubescape-critical` class (`PreemptLowerPriority`) lets the scheduler evict a
+lower-priority pod for it, once per upgrade on each full node. A class that cannot preempt
+(`preemptionPolicy: Never`, or no class) leaves the surge pod `Pending`: the old pod keeps
+serving, but the rollout stops at that node until room appears or the old pod is deleted by
+hand. The escape hatch is `sandboxGateway.updateStrategy` `maxSurge: 0, maxUnavailable: 1`:
+each pod is replaced in place and needs no slot, but the node's gateway is down while the new
+pod starts, so node-agent's gate fails open there and reports it. That is acceptable in audit
+only: a drain without that window is the condition for enforce and for offering `deny`.
+Rendering fails when both values are 0.
+
 `drainctl` is a small static binary copied into an emptyDir by the `drain-helper` init
 container (`sandboxGateway.drainHelper.image`); the Envoy image has no HTTP client.
 
