@@ -103,21 +103,38 @@ tests:
   - equal:
       path: spec.template.spec.terminationGracePeriodSeconds
       value: 135
-- it: sets request migration from a privileged init container
+- it: holds nothing node-agent counts as escaping the outbound limit (node-agent sets tcp_migrate_req)
   template: sandbox-gateway/daemonset.yaml
   asserts:
+  - notExists:
+      path: spec.template.spec.initContainers[?(@.name == "sysctl")]
+  - notExists:
+      path: spec.template.spec.initContainers[*].securityContext.privileged
+  - notExists:
+      path: spec.template.spec.containers[*].securityContext.privileged
   - equal:
-      path: spec.template.spec.initContainers[?(@.name == "sysctl")].command
-      value:
-      - sh
-      - -c
-      - "if [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ]; then echo 'sandbox-gateway: node kernel has no net.ipv4.tcp_migrate_req (Linux 5.14 or later required); upgrades would reset queued connections' >&2; exit 1; fi; sysctl -w net.ipv4.tcp_migrate_req=1"
+      path: spec.template.spec.initContainers[*].securityContext.capabilities.drop
+      value: [ALL]
   - equal:
-      path: spec.template.spec.initContainers[?(@.name == "sysctl")].terminationMessagePolicy
-      value: FallbackToLogsOnError
+      path: spec.template.spec.containers[*].securityContext.capabilities.drop
+      value: [ALL]
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext.capabilities.add
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].securityContext.capabilities.add
+  # BPF only in the processor's bounding set, for the seccomp profile: node-agent does not count it there.
   - equal:
-      path: spec.template.spec.initContainers[?(@.name == "sysctl")].securityContext.privileged
-      value: true
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.capabilities.add
+      value: [BPF]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.allowPrivilegeEscalation
+      value: false
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.runAsUser
+      value: 65532
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "drain-helper")].securityContext.capabilities
+      value: {drop: [ALL]}
 - it: gives every init container resources and a read-only root filesystem
   template: sandbox-gateway/daemonset.yaml
   set:
@@ -130,10 +147,7 @@ tests:
       value: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 32Mi}}
   - lengthEqual:
       path: spec.template.spec.initContainers
-      count: 3
-  - equal:
-      path: spec.template.spec.initContainers[?(@.name == "sysctl")].securityContext.readOnlyRootFilesystem
-      value: true
+      count: 2
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "dirs")].securityContext.readOnlyRootFilesystem
       value: true
@@ -169,7 +183,7 @@ tests:
       content:
         name: admin
         emptyDir: {}
-- it: runs the node controller and the processor as 65532 with the socket group, CAP_BPF on the processor only
+- it: runs the node controller and the processor as 65532 with the socket group, BPF bounding-only on the processor
   template: sandbox-gateway/daemonset.yaml
   asserts:
   - equal:
@@ -197,17 +211,39 @@ tests:
   - contains:
       path: spec.template.spec.containers[?(@.name == "processor")].env
       content: {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}
-  - contains:
-      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
-      content: {name: bpf, mountPath: /sys/fs/bpf, readOnly: true}
   - notContains:
       path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
-      content: {name: bpf, mountPath: /sys/fs/bpf, readOnly: true}
+      content: {name: bpf, mountPath: /sandbox-bpf, readOnly: true}
   - notContains:
       path: spec.template.spec.containers[?(@.name == "envoy")].env
       content:
         name: POD_NAME
         valueFrom: {fieldRef: {fieldPath: metadata.name}}
+- it: mounts only node-agent's redirect pin directory into the processor, read-only
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: bpf
+        hostPath:
+          path: /sys/fs/bpf/kubescape-sandbox/http
+          type: Directory
+  - notContains:
+      path: spec.template.spec.volumes
+      content:
+        name: bpf
+        hostPath:
+          path: /sys/fs/bpf
+          type: Directory
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "bpf")]
+      value: {name: bpf, mountPath: /sandbox-bpf, readOnly: true}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --maps-dir=/sandbox-bpf
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts[?(@.name == "bpf")]
 - it: turns the debug servers off and passes the defaults
   template: sandbox-gateway/daemonset.yaml
   asserts:
@@ -225,7 +261,7 @@ tests:
       - --debug-addr=
   - equal:
       path: spec.template.spec.containers[?(@.name == "processor")].args
-      value: [--stale-after=5m, --max-pod-requests=64, --max-node-requests=1024, --otlp-endpoint=, --debug-addr=]
+      value: [--stale-after=5m, --max-pod-requests=64, --max-node-requests=1024, --otlp-endpoint=, --maps-dir=/sandbox-bpf, --debug-addr=]
   - equal:
       path: spec.template.spec.containers[?(@.name == "node-controller")].image
       value: quay.io/kubescape/sandbox-gateway-node-controller:v0.0.1
@@ -381,6 +417,117 @@ tests:
       content:
         name: ACCOUNT_ID
         valueFrom: {secretKeyRef: {name: my-secret, key: account, optional: true}}
+- it: gives the processor the cluster name and no upload env or credentials by default
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].env
+      content: {name: CLUSTER_NAME, value: kind-kind}
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "processor")].env[?(@.name == "OTEL_EVENTS_EXPORTER_ENDPOINT")]
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
+  - notExists:
+      path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
+- it: copies node-agent's OTEL_EVENTS_* env to the processor and mounts the credentials to upload
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.env:
+    - {name: IGNORERULEBINDINGS, value: true}
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+    - {name: OTEL_EVENTS_SANDBOX_GATING, value: "true"}
+    - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "signoz:4317"}
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].env
+      value:
+      - name: NODE_NAME
+        valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+      - {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}
+      - name: ACCOUNT_ID
+        valueFrom: {secretKeyRef: {name: cloud-secret, key: account, optional: true}}
+      - {name: CLUSTER_NAME, value: kind-kind}
+      - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+      - {name: OTEL_EVENTS_SANDBOX_GATING, value: "true"}
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
+      value: {name: cloud-secret, mountPath: /etc/credentials, readOnly: true}
+  - equal:
+      path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
+      value: {name: cloud-secret, secret: {secretName: cloud-secret}}
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts[?(@.name == "cloud-secret")]
+- it: lets processor.env override node-agent's entry by name and add its own
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.env:
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+    - {name: OTEL_EVENTS_SANDBOX_GATING, value: "true"}
+    sandboxGateway.processor.env:
+    - {name: OTEL_EVENTS_SANDBOX_GATING, value: "false"}
+    - {name: GATEWAY_CAPTURE_MAX_TRANSACTIONS_PER_HOUR, value: 100}
+    - name: OTEL_EVENTS_SANDBOX_LABEL
+      valueFrom: {configMapKeyRef: {name: labels, key: sandbox}}
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].env
+      value:
+      - name: NODE_NAME
+        valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+      - {name: SANDBOX_GATEWAY_SOCKET_GID, value: "101"}
+      - name: ACCOUNT_ID
+        valueFrom: {secretKeyRef: {name: cloud-secret, key: account, optional: true}}
+      - {name: CLUSTER_NAME, value: kind-kind}
+      - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+      - {name: OTEL_EVENTS_SANDBOX_GATING, value: "false"}
+      - {name: GATEWAY_CAPTURE_MAX_TRANSACTIONS_PER_HOUR, value: "100"}
+      - name: OTEL_EVENTS_SANDBOX_LABEL
+        valueFrom: {configMapKeyRef: {name: labels, key: sandbox}}
+- it: mounts the credentials for an endpoint set only on the processor
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    credentials.cloudSecret: my-secret
+    sandboxGateway.processor.env:
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
+      value: {name: cloud-secret, mountPath: /etc/credentials, readOnly: true}
+  - equal:
+      path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
+      value: {name: cloud-secret, secret: {secretName: my-secret}}
+- it: mounts no credentials for an empty endpoint
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.env:
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: "collector:4317"}
+    sandboxGateway.processor.env:
+    - {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: ""}
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].env[?(@.name == "OTEL_EVENTS_EXPORTER_ENDPOINT")]
+      value: {name: OTEL_EVENTS_EXPORTER_ENDPOINT, value: ""}
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
+  - notExists:
+      path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
+- it: renders the in-place escape hatch
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.updateStrategy.maxSurge: 0
+    sandboxGateway.updateStrategy.maxUnavailable: 1
+  asserts:
+  - equal:
+      path: spec.updateStrategy.rollingUpdate
+      value: {maxSurge: 0, maxUnavailable: 1}
+- it: fails when maxSurge and maxUnavailable are both 0
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.updateStrategy.maxSurge: 0
+    sandboxGateway.updateStrategy.maxUnavailable: 0
+  asserts:
+  - failedTemplate:
+      errorPattern: maxSurge and maxUnavailable cannot both be 0
 - it: fails on a report receiver URL that is not https
   template: sandbox-gateway/daemonset.yaml
   set:
@@ -433,10 +580,12 @@ tests:
   asserts:
   - notExists:
       path: spec.template.spec.priorityClassName
-- it: falls back to customScheduling tolerations, affinity and nodeSelector
+- it: falls back to customScheduling tolerations, affinity and nodeSelector without node-agent's
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.nodeSelector: null
+    nodeAgent.nodeSelector: null
+    nodeAgent.affinity: null
     customScheduling:
       tolerations:
       - {key: dedicated, operator: Exists, effect: NoSchedule}
@@ -456,6 +605,45 @@ tests:
   - equal:
       path: spec.template.spec.nodeSelector
       value: {pool: ai}
+- it: runs wherever node-agent runs, ahead of customScheduling
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.nodeSelector: null
+    nodeAgent.tolerations: [{operator: Exists}]
+    nodeAgent.nodeSelector: {kubernetes.io/os: linux, tier: nodes}
+    customScheduling:
+      tolerations:
+      - {key: application, operator: Equal, value: non-evictable-arm64, effect: NoSchedule}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions: [{key: application, operator: In, values: [non-evictable-arm64]}]
+      nodeSelector: {application: non-evictable-arm64}
+  asserts:
+  - equal:
+      path: spec.template.spec.tolerations
+      value: [{operator: Exists}]
+  - equal:
+      path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+      value:
+      - matchExpressions: [{key: kubernetes.io/os, operator: In, values: [linux]}]
+  - equal:
+      path: spec.template.spec.nodeSelector
+      value: {kubernetes.io/os: linux, tier: nodes}
+- it: tolerates the start gate's taint like node-agent
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.tolerations: [{key: dedicated, operator: Exists}]
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+    nodeAgent.sandboxPolicy.startGate.startupTaint.key: sandbox.kubescape.io/start-gate-not-ready
+  asserts:
+  - equal:
+      path: spec.template.spec.tolerations
+      value:
+      - {key: dedicated, operator: Exists}
+      - {key: sandbox.kubescape.io/start-gate-not-ready, operator: Exists, effect: NoSchedule}
 - it: prefers its own tolerations, affinity and nodeSelector
   template: sandbox-gateway/daemonset.yaml
   set:
@@ -474,13 +662,85 @@ tests:
   - equal:
       path: spec.template.spec.nodeSelector
       value: {kubernetes.io/os: linux}
-- it: sets no tolerations or affinity by default
+- it: takes node-agent's nodeSelector when only node-agent's is set
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.nodeSelector.pool: agents
+  asserts:
+  - equal:
+      path: spec.template.spec.nodeSelector
+      value: {kubernetes.io/os: linux, pool: agents}
+- it: inherits only the node affinity of node-agent's affinity
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions: [{key: pool, operator: In, values: [agents]}]
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app.kubernetes.io/component: node-agent}
+          topologyKey: kubernetes.io/hostname
+      podAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app: other}
+          topologyKey: kubernetes.io/hostname
+  asserts:
+  - equal:
+      path: spec.template.spec.affinity
+      value:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions: [{key: pool, operator: In, values: [agents]}]
+- it: sets no affinity when node-agent's has no node affinity
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    nodeAgent.affinity:
+      nodeAffinity: null
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app.kubernetes.io/component: node-agent}
+          topologyKey: kubernetes.io/hostname
+  asserts:
+  - notExists:
+      path: spec.template.spec.affinity
+- it: keeps its own affinity in full
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions: [{key: pool, operator: In, values: [gw]}]
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app: noisy}
+          topologyKey: kubernetes.io/hostname
+  asserts:
+  - equal:
+      path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels
+      value: {app: noisy}
+  - equal:
+      path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].values
+      value: [gw]
+- it: takes node-agent's Linux affinity and no tolerations by default
   template: sandbox-gateway/daemonset.yaml
   asserts:
   - notExists:
       path: spec.template.spec.tolerations
-  - notExists:
-      path: spec.template.spec.affinity
+  - equal:
+      path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+      value:
+      - matchExpressions: [{key: kubernetes.io/os, operator: In, values: [linux]}]
+  - equal:
+      path: spec.template.spec.nodeSelector
+      value: {kubernetes.io/os: linux}
 - it: ships the Envoy bootstrap and the heap-limit start script
   template: sandbox-gateway/configmap.yaml
   asserts:

@@ -918,7 +918,7 @@ storage:
 
 # Sandbox gateway; see capabilities.sandboxGateway.
 sandboxGateway:
-  # Needs Linux 5.14+ nodes (net.ipv4.tcp_migrate_req) and an operator image newer than v0.2.279.
+  # Needs an operator image newer than v0.2.279, and a node-agent that sets net.ipv4.tcp_migrate_req and gives the processor's group (65532) its maps.
   # -- name of the gateway DaemonSet, service account, cluster role and binding; also its pods' component label
   name: sandbox-gateway
 
@@ -929,7 +929,11 @@ sandboxGateway:
   # Longest call kept across an upgrade: Envoy drains this long before it exits.
   drainSeconds: 30
   updateStrategy:
-    # A surge rollout: the new pod listens beside the old one before the old one drains.
+    # A surge rollout: the new pod listens beside the old one before the old one drains, so an upgrade drops nothing.
+    # On a full node the surge pod needs a slot: the default kubescape-critical class preempts a lower-priority pod for it;
+    # with a class that cannot preempt (preemptionPolicy: Never, or no class), it stays Pending and the rollout stops there.
+    # Escape hatch, audit only: maxSurge: 0 and maxUnavailable: 1 replace each pod in place, needing no slot,
+    # at the cost of a reported fail-open window on each node while its new pod starts.
     maxSurge: 1
     maxUnavailable: 0
 
@@ -992,7 +996,7 @@ sandboxGateway:
     # The memory limit is required: Envoy's heap limit is set to 80% of it at start.
     resources:
       requests:
-        cpu: 100m
+        cpu: 50m
         memory: 128Mi
       limits:
         memory: 512Mi
@@ -1006,7 +1010,7 @@ sandboxGateway:
       pullPolicy: IfNotPresent
     resources:
       requests:
-        cpu: 50m
+        cpu: 20m
         memory: 64Mi
       limits:
         memory: 256Mi
@@ -1018,9 +1022,12 @@ sandboxGateway:
       # Required when enabled; no release is published yet.
       tag: ""
       pullPolicy: IfNotPresent
+    # Extra env, after the OTEL_EVENTS_* entries of nodeAgent.env (an entry here wins by name). With an
+    # OTEL_EVENTS_EXPORTER_ENDPOINT, the processor also mounts the cloud secret at /etc/credentials to upload.
+    env: []
     resources:
       requests:
-        cpu: 50m
+        cpu: 20m
         memory: 64Mi
       limits:
         memory: 256Mi
@@ -1033,7 +1040,7 @@ sandboxGateway:
       tag: ""
       pullPolicy: IfNotPresent
 
-  # Resources of the sysctl, dirs and drain-helper init containers.
+  # Resources of the dirs and drain-helper init containers.
   initContainers:
     resources:
       requests:
@@ -1042,9 +1049,11 @@ sandboxGateway:
       limits:
         memory: 64Mi
 
-  # Empty nodeSelector, tolerations, affinity and priorityClassName fall back to customScheduling (priorityClassName to kubescape-critical first, like node-agent).
-  nodeSelector:
-    kubernetes.io/os: linux
+  # Empty nodeSelector, tolerations and affinity fall back to nodeAgent's, then customScheduling's, so the gateway runs wherever node-agent does
+  # (plus the start gate's taint, like node-agent). Of an inherited affinity only nodeAffinity is kept: node-agent's inter-pod rules
+  # could keep the gateway off node-agent's own node. An affinity set here is used as is.
+  # An empty priorityClassName falls back to kubescape-critical, then customScheduling's, like node-agent.
+  nodeSelector: {}
   tolerations: []
   affinity: {}
   priorityClassName: ""
@@ -1586,6 +1595,7 @@ nodeAgent:
       cpu: 100m
       memory: 180Mi
     limits:
+      # With sandboxPolicy or the sandbox gateway on, this default 500m (or an explicit 500m) is raised to 1000m; any other value is used as is.
       cpu: 500m
       memory: 1400Mi
 
@@ -1718,7 +1728,7 @@ nodeAgent:
     resourcePercentages:
       requestCPU: 2      # % of node allocatable CPU for requests
       requestMemory: 2   # % of node allocatable memory for requests
-      limitCPU: 5        # % of node allocatable CPU for limits
+      limitCPU: 5        # % of node allocatable CPU for limits; with sandboxPolicy or the sandbox gateway on, this default 5 (or an explicit 5) is raised to 25 (any other value is used as is)
       limitMemory: 5     # % of node allocatable memory for limits
     # -- minimum resources regardless of node size
     minResources:

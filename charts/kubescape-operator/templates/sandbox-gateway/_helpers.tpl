@@ -12,6 +12,16 @@
 /run/kubescape-sandbox/netns
 {{- end }}
 
+{{/* node-agent's redirect pin directory on the host bpffs; the processor mounts only it. */}}
+{{- define "sandboxGateway.pinDir" -}}
+/sys/fs/bpf/kubescape-sandbox/http
+{{- end }}
+
+{{/* The processor's group: node-agent gives it read on conns and bindings and the lookup socket. */}}
+{{- define "sandboxGateway.processorGID" -}}
+65532
+{{- end }}
+
 {{/* The operator's trust ConfigMap; node-agent and the operator use this fixed name. */}}
 {{- define "sandboxGateway.trustConfigMap" -}}
 sandbox-gateway-trust
@@ -20,6 +30,27 @@ sandbox-gateway-trust
 {{/* The operator's root CA Secret, by its fixed name. */}}
 {{- define "sandboxGateway.rootSecret" -}}
 sandbox-gateway-root-ca
+{{- end }}
+
+{{/* The processor's extra env: node-agent's OTEL_EVENTS_* entries (the ARMO exporter reads them as node-agent does), then sandboxGateway.processor.env, which wins by name. */}}
+{{- define "sandboxGateway.processorEnv" -}}
+{{- $own := default list .Values.sandboxGateway.processor.env }}
+{{- $names := list }}
+{{- range $own }}{{ $names = append $names .name }}{{ end }}
+{{- $env := list }}
+{{- range (default list .Values.nodeAgent.env) }}
+{{- if and (hasPrefix "OTEL_EVENTS_" (toString .name)) (not (has .name $names)) }}
+{{- $env = append $env . }}
+{{- end }}
+{{- end }}
+{{- concat $env $own | toYaml }}
+{{- end }}
+
+{{/* "true" when the processor env sets an events endpoint: the ARMO processor then uploads with the access key. */}}
+{{- define "sandboxGateway.processorUploads" -}}
+{{- range . }}
+{{- if and (eq (toString .name) "OTEL_EVENTS_EXPORTER_ENDPOINT") (or .valueFrom (ne (toString (default "" .value)) "")) }}true{{- end }}
+{{- end }}
 {{- end }}
 
 {{/* Fails rendering on a setting the gateway cannot run with. */}}
@@ -52,6 +83,9 @@ sandbox-gateway-root-ca
 {{- end }}
 {{- if not (dig "limits" "memory" "" (default dict $gw.envoy.resources)) }}
 {{- fail "sandboxGateway.envoy.resources.limits.memory is required (Envoy's heap limit is set from it at start)" }}
+{{- end }}
+{{- if and (eq (toString $gw.updateStrategy.maxSurge) "0") (eq (toString $gw.updateStrategy.maxUnavailable) "0") }}
+{{- fail "sandboxGateway.updateStrategy: maxSurge and maxUnavailable cannot both be 0 (surge: maxSurge 1, maxUnavailable 0; in place: maxSurge 0, maxUnavailable 1)" }}
 {{- end }}
 {{- if lt (int $gw.drainSeconds) 1 }}
 {{- fail "sandboxGateway.drainSeconds must be a positive number of seconds" }}
