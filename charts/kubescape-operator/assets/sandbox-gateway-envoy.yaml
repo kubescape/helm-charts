@@ -101,10 +101,14 @@ static_resources:
   # Requests decrypted on the TLS chain go to the connection's original destination,
   # over TLS. auto_sni takes the name from the Host and sends none for an IP Host; the
   # upstream certificate is checked against the same name, or the IP by exact match.
+  # Keepalive on every upstream cluster: a NAT gateway forgets an idle connection (AWS: 350 s)
+  # and resets the next request on it (503 UC).
   - name: orig_dst_tls
     type: ORIGINAL_DST
     lb_policy: CLUSTER_PROVIDED
     connect_timeout: 5s
+    upstream_connection_options: &upstream_keepalive
+      tcp_keepalive: { keepalive_time: 10, keepalive_interval: 5, keepalive_probes: 2 }
     typed_extension_protocol_options: &upstream_tls_http
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
@@ -126,6 +130,7 @@ static_resources:
     type: ORIGINAL_DST
     lb_policy: CLUSTER_PROVIDED
     connect_timeout: 5s
+    upstream_connection_options: *upstream_keepalive
 
   # orig_dst_tls and orig_dst, but each connection is opened in the source pod's network
   # namespace, so the destination sees the pod's address and the pod's network policies
@@ -142,8 +147,7 @@ static_resources:
     typed_extension_protocol_options: *upstream_tls_http
     transport_socket: *upstream_tls
     connection_pool_per_downstream_connection: true
-    upstream_connection_options: &netns_keepalive
-      tcp_keepalive: { keepalive_time: 10, keepalive_interval: 5, keepalive_probes: 2 }
+    upstream_connection_options: *upstream_keepalive
     upstream_bind_config: &netns_bind
       source_address: { address: 0.0.0.0, port_value: 0 }
       extra_source_addresses: [{ address: { address: "::", port_value: 0 } }]
@@ -157,7 +161,7 @@ static_resources:
     lb_policy: CLUSTER_PROVIDED
     connect_timeout: 5s
     connection_pool_per_downstream_connection: true
-    upstream_connection_options: *netns_keepalive
+    upstream_connection_options: *upstream_keepalive
     upstream_bind_config: *netns_bind
 
   # The node controller: the ADS stream.
