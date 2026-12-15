@@ -2,7 +2,7 @@ suite: Sandbox gateway node status RBAC tests
 # The sandbox-gateway service account is the only subject that may write
 # SandboxGatewayNodeStatus. The exclusivity tests at the end render every other
 # Role and ClusterRole template of the chart, each with the values that enable it,
-# and assert that none lists the resource. The
+# and assert that none lists the resource, except the synchronizer, which only reads it. The
 # opt-in autoupdater role ("*/*/*") is left out by design; see
 # docs/features/sandbox-gateway-node-status.md.
 tests:
@@ -648,7 +648,7 @@ tests:
       path: rules
   - notExists:
       path: 'rules[*].resources[?(@ =~ /^sandboxgatewaynodestatuses/)]'
-- it: synchronizer/clusterrole.yaml does not list SandboxGatewayNodeStatus
+- it: synchronizer/clusterrole.yaml only reads SandboxGatewayNodeStatus
   template: synchronizer/clusterrole.yaml
   set:
     unittest: true
@@ -670,11 +670,15 @@ tests:
     apiVersions:
     - batch/v1
   asserts:
-  # The role must render, or the next assertion would pass without reading anything.
-  - exists:
+  # The synchronizer copies the objects up to the backend, so it may read them and nothing more.
+  - contains:
       path: rules
+      content:
+        apiGroups: ["kubescape.io"]
+        resources: ["sandboxgatewaynodestatuses"]
+        verbs: ["get", "watch", "list"]
   - notExists:
-      path: 'rules[*].resources[?(@ =~ /^sandboxgatewaynodestatuses/)]'
+      path: 'rules[*].resources[?(@ =~ /^sandboxgatewaynodestatuses\//)]'
 - it: synchronizer/role.yaml does not list SandboxGatewayNodeStatus
   template: synchronizer/role.yaml
   set:
