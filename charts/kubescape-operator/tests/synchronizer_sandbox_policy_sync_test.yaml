@@ -99,3 +99,58 @@ tests:
             apiGroups: ["kubescape.io"]
             resources: ["sandboxpolicynodestatuses"]
             verbs: ["get", "watch", "list"]
+
+  - it: has no sandboxgatewaynodestatuses sync entry or RBAC by default
+    templates:
+      - synchronizer/configmap.yaml
+      - synchronizer/clusterrole.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      server: fixture.invalid
+      account: synthetic-account
+      accessKey: synthetic-access-key
+      capabilities:
+        sandboxPolicy: enable
+    asserts:
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: '"resource": "sandboxgatewaynodestatuses"'
+        template: synchronizer/configmap.yaml
+      - notExists:
+          path: 'rules[*].resources[?(@ =~ /^sandboxgatewaynodestatuses/)]'
+        template: synchronizer/clusterrole.yaml
+
+  - it: syncs sandboxgatewaynodestatuses up with read-only RBAC when the gateway is enabled
+    templates:
+      - synchronizer/configmap.yaml
+      - synchronizer/clusterrole.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      server: fixture.invalid
+      account: synthetic-account
+      accessKey: synthetic-access-key
+      operator.image.tag: v0.2.280
+      sandboxGateway.nodeController.image.tag: v0.0.1
+      sandboxGateway.processor.image.tag: v0.0.1
+      sandboxGateway.drainHelper.image.tag: v0.0.1
+      capabilities:
+        sandboxGateway: enable
+    capabilities:
+      majorVersion: 1
+      minorVersion: 33
+      apiVersions:
+        - batch/v1
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"group": "kubescape.io",\s*"version": "v1alpha1",\s*"resource": "sandboxgatewaynodestatuses",\s*"strategy": "copy"'
+        template: synchronizer/configmap.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["kubescape.io"]
+            resources: ["sandboxgatewaynodestatuses"]
+            verbs: ["get", "watch", "list"]
+        template: synchronizer/clusterrole.yaml
