@@ -1,0 +1,176 @@
+# Checks the kubescape-operator.validateIngressPeers helper directly, through
+# the test-only templates/unittest/validate-ingress-peers.yaml harness: valid
+# peers render, selector-only peers are skipped, and an invalid ipBlock.cidr
+# fails with the path the caller passed in and the first bad value.
+suite: validateIngressPeers helper contract
+templates:
+  - unittest/validate-ingress-peers.yaml
+tests:
+  - it: renders nothing without the harness values
+    set:
+      unittest: true
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: accepts an IPv4 CIDR
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "10.0.0.0/24"}}]
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data.peers
+          value: "1"
+      - equal:
+          path: data.path
+          value: harness.custom.ingressFrom
+  - it: accepts an IPv6 CIDR
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "2001:db8::/64"}}]
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data.peers
+          value: "1"
+      - equal:
+          path: data.path
+          value: harness.custom.ingressFrom
+  - it: accepts an IPv4-mapped IPv6 CIDR
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "::ffff:192.0.2.1/128"}}]
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data.peers
+          value: "1"
+      - equal:
+          path: data.path
+          value: harness.custom.ingressFrom
+  - it: accepts an ipBlock with except
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "192.168.1.0/24", "except": ["192.168.1.128/25"]}}]
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data.peers
+          value: "1"
+      - equal:
+          path: data.path
+          value: harness.custom.ingressFrom
+  - it: accepts selector-only peers without checking them
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"namespaceSelector": {"matchLabels": {"team": "a"}}}, {"podSelector": {}}]
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data.peers
+          value: "2"
+      - equal:
+          path: data.path
+          value: harness.custom.ingressFrom
+  - it: accepts an empty peer list
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: []
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data.peers
+          value: "0"
+      - equal:
+          path: data.path
+          value: harness.custom.ingressFrom
+  - it: rejects an IPv4 octet above 255
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "10.0.0.300/24"}}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "harness.custom.ingressFrom: invalid ipBlock.cidr \"10.0.0.300/24\" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)"
+  - it: rejects an IPv4 prefix above 32
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "10.0.0.0/33"}}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "harness.custom.ingressFrom: invalid ipBlock.cidr \"10.0.0.0/33\" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)"
+  - it: rejects an IPv4 address without a prefix
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "10.0.0.1"}}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "harness.custom.ingressFrom: invalid ipBlock.cidr \"10.0.0.1\" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)"
+  - it: rejects an IPv6 prefix above 128
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "2001:db8::/129"}}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "harness.custom.ingressFrom: invalid ipBlock.cidr \"2001:db8::/129\" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)"
+  - it: rejects a non-hex IPv6 character
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "2001:db8::g/64"}}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "harness.custom.ingressFrom: invalid ipBlock.cidr \"2001:db8::g/64\" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)"
+  - it: rejects a bad IPv4 inside an IPv4-mapped IPv6 CIDR
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "::ffff:192.0.2.256/128"}}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "harness.custom.ingressFrom: invalid ipBlock.cidr \"::ffff:192.0.2.256/128\" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)"
+  - it: rejects an invalid peer after a valid peer and a selector
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "10.0.0.0/8"}}, {"podSelector": {}}, {"ipBlock": {"cidr": "bad"}}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "harness.custom.ingressFrom: invalid ipBlock.cidr \"bad\" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)"
+  - it: rejects the first of two invalid peers
+    set:
+      unittest: true
+      unittestHarness.validateIngressPeers:
+        path: harness.custom.ingressFrom
+        peers: [{"ipBlock": {"cidr": "1.2.3/8"}}, {"ipBlock": {"cidr": "999.0.0.0/8"}}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "harness.custom.ingressFrom: invalid ipBlock.cidr \"1.2.3/8\" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)"
