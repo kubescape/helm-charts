@@ -7,36 +7,42 @@ tests:
       unittest: true
       clusterName: kind-kind
     asserts:
-      - notContains:
-          path: rules
-          content:
-            apiGroups: ["agents.x-k8s.io"]
-            resources: ["sandboxes"]
-            verbs: ["get", "list", "watch"]
-      - notContains:
-          path: rules
-          content:
-            apiGroups: ["extensions.agents.x-k8s.io"]
-            resources: ["sandboxtemplates"]
-            verbs: ["get", "list", "watch"]
-      - notContains:
-          path: rules
-          content:
-            apiGroups: ["ate.dev"]
-            resources: ["workerpools"]
-            verbs: ["get", "list", "watch"]
-      - notContains:
-          path: rules
-          content:
-            apiGroups: ["api.kagent.dev"]
-            resources: ["remotemcpservers", "harnesses", "sandboxtemplates"]
-            verbs: ["get", "list", "watch"]
-      - notContains:
-          path: rules
-          content:
-            apiGroups: ["ate.dev"]
-            resources: ["actortemplates"]
-            verbs: ["get", "list", "watch"]
+      # Match group, resource and read verb within the same rule, including RBAC wildcards.
+      - notExists:
+          path: >-
+            rules[?((@.apiGroups[?(@ == "agents.x-k8s.io" || @ == "*")]) &&
+            (@.resources[?(@ == "sandboxes" || @ == "*")]) &&
+            (@.verbs[?(@ == "get" || @ == "list" || @ == "watch" || @ == "*")]))]
+      - notExists:
+          path: >-
+            rules[?((@.apiGroups[?(@ == "extensions.agents.x-k8s.io" || @ == "*")]) &&
+            (@.resources[?(@ == "sandboxtemplates" || @ == "*")]) &&
+            (@.verbs[?(@ == "get" || @ == "list" || @ == "watch" || @ == "*")]))]
+      - notExists:
+          path: >-
+            rules[?((@.apiGroups[?(@ == "ate.dev" || @ == "*")]) &&
+            (@.resources[?(@ == "workerpools" || @ == "*")]) &&
+            (@.verbs[?(@ == "get" || @ == "list" || @ == "watch" || @ == "*")]))]
+      - notExists:
+          path: >-
+            rules[?((@.apiGroups[?(@ == "api.kagent.dev" || @ == "*")]) &&
+            (@.resources[?(@ == "remotemcpservers" || @ == "*")]) &&
+            (@.verbs[?(@ == "get" || @ == "list" || @ == "watch" || @ == "*")]))]
+      - notExists:
+          path: >-
+            rules[?((@.apiGroups[?(@ == "api.kagent.dev" || @ == "*")]) &&
+            (@.resources[?(@ == "harnesses" || @ == "*")]) &&
+            (@.verbs[?(@ == "get" || @ == "list" || @ == "watch" || @ == "*")]))]
+      - notExists:
+          path: >-
+            rules[?((@.apiGroups[?(@ == "api.kagent.dev" || @ == "*")]) &&
+            (@.resources[?(@ == "sandboxtemplates" || @ == "*")]) &&
+            (@.verbs[?(@ == "get" || @ == "list" || @ == "watch" || @ == "*")]))]
+      - notExists:
+          path: >-
+            rules[?((@.apiGroups[?(@ == "ate.dev" || @ == "*")]) &&
+            (@.resources[?(@ == "actortemplates" || @ == "*")]) &&
+            (@.verbs[?(@ == "get" || @ == "list" || @ == "watch" || @ == "*")]))]
 
   - it: grants read-only access to agent runtime CRDs when enabled
     set:
