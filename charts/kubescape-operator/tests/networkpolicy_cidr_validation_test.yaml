@@ -1,0 +1,663 @@
+# The three NetworkPolicy templates validate ipBlock.cidr with the same rules
+# and report the same error, each with its own values path. Every case runs
+# against all three, so a change to the shared rules shows up in each one.
+suite: NetworkPolicy ipBlock.cidr validation is the same in every policy
+templates:
+  - kubescape/networkpolicy.yaml
+  - operator/networkpolicy.yaml
+  - prometheus-exporter/networkpolicy.yaml
+tests:
+  - it: "kubescape metrics scrape: accepts 10.0.0.0/24"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "10.0.0.0/24"
+    asserts:
+      - equal:
+          path: spec.ingress[1].from[0].ipBlock.cidr
+          value: "10.0.0.0/24"
+  - it: "kubescape metrics scrape: accepts 0.0.0.0/0"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+    asserts:
+      - equal:
+          path: spec.ingress[1].from[0].ipBlock.cidr
+          value: "0.0.0.0/0"
+  - it: "kubescape metrics scrape: accepts 255.255.255.255/32"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "255.255.255.255/32"
+    asserts:
+      - equal:
+          path: spec.ingress[1].from[0].ipBlock.cidr
+          value: "255.255.255.255/32"
+  - it: "kubescape metrics scrape: accepts 2001:db8::/64"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "2001:db8::/64"
+    asserts:
+      - equal:
+          path: spec.ingress[1].from[0].ipBlock.cidr
+          value: "2001:db8::/64"
+  - it: "kubescape metrics scrape: accepts ::/0"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::/0"
+    asserts:
+      - equal:
+          path: spec.ingress[1].from[0].ipBlock.cidr
+          value: "::/0"
+  - it: "kubescape metrics scrape: accepts ::ffff:192.0.2.1/128"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::ffff:192.0.2.1/128"
+    asserts:
+      - equal:
+          path: spec.ingress[1].from[0].ipBlock.cidr
+          value: "::ffff:192.0.2.1/128"
+  - it: "kubescape metrics scrape: accepts 2001:db8::192.0.2.1/128"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "2001:db8::192.0.2.1/128"
+    asserts:
+      - equal:
+          path: spec.ingress[1].from[0].ipBlock.cidr
+          value: "2001:db8::192.0.2.1/128"
+  - it: "kubescape metrics scrape: rejects 999.0.0.0/24"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "999.0.0.0/24"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "999.0.0.0/24" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "kubescape metrics scrape: rejects 10.0.0.256/24"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "10.0.0.256/24"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "10.0.0.256/24" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "kubescape metrics scrape: rejects 10.0.0.0/33"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "10.0.0.0/33"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "10.0.0.0/33" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "kubescape metrics scrape: rejects 10.0.0.0"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "10.0.0.0"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "10.0.0.0" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "kubescape metrics scrape: rejects ::/129"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::/129"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "::/129" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "kubescape metrics scrape: rejects ::ffff:999.0.2.1/128"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::ffff:999.0.2.1/128"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "::ffff:999.0.2.1/128" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "kubescape metrics scrape: rejects ::ffff:192.0.2/128"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::ffff:192.0.2/128"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "::ffff:192.0.2/128" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "kubescape metrics scrape: rejects fd00::g/64"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "fd00::g/64"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "fd00::g/64" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "kubescape metrics scrape: rejects not-a-cidr"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "not-a-cidr"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "not-a-cidr" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "kubescape metrics scrape: reports the first invalid peer after a valid one and a selector"
+    template: kubescape/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.serviceMonitor.enabled: true
+      kubescape.networkPolicy.prometheusIngressFrom:
+        - podSelector:
+            matchLabels:
+              app: client
+        - ipBlock:
+            cidr: "10.0.0.0/24"
+        - ipBlock:
+            cidr: "10.0.0.0/33"
+        - ipBlock:
+            cidr: "999.0.0.0/24"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kubescape.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "10.0.0.0/33" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: accepts 10.0.0.0/24"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "10.0.0.0/24"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "10.0.0.0/24"
+  - it: "admission webhook: accepts 0.0.0.0/0"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "0.0.0.0/0"
+  - it: "admission webhook: accepts 255.255.255.255/32"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "255.255.255.255/32"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "255.255.255.255/32"
+  - it: "admission webhook: accepts 2001:db8::/64"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "2001:db8::/64"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "2001:db8::/64"
+  - it: "admission webhook: accepts ::/0"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "::/0"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "::/0"
+  - it: "admission webhook: accepts ::ffff:192.0.2.1/128"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "::ffff:192.0.2.1/128"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "::ffff:192.0.2.1/128"
+  - it: "admission webhook: accepts 2001:db8::192.0.2.1/128"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "2001:db8::192.0.2.1/128"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "2001:db8::192.0.2.1/128"
+  - it: "admission webhook: rejects 999.0.0.0/24"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "999.0.0.0/24"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "999.0.0.0/24" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: rejects 10.0.0.256/24"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "10.0.0.256/24"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "10.0.0.256/24" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: rejects 10.0.0.0/33"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "10.0.0.0/33"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "10.0.0.0/33" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: rejects 10.0.0.0"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "10.0.0.0"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "10.0.0.0" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: rejects ::/129"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "::/129"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "::/129" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: rejects ::ffff:999.0.2.1/128"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "::ffff:999.0.2.1/128"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "::ffff:999.0.2.1/128" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: rejects ::ffff:192.0.2/128"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "::ffff:192.0.2/128"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "::ffff:192.0.2/128" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: rejects fd00::g/64"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "fd00::g/64"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "fd00::g/64" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: rejects not-a-cidr"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - ipBlock:
+            cidr: "not-a-cidr"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "not-a-cidr" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "admission webhook: reports the first invalid peer after a valid one and a selector"
+    template: operator/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.admissionController: enable
+      operator.admissionWebhooks.networkPolicy.ingressFrom:
+        - podSelector:
+            matchLabels:
+              app: client
+        - ipBlock:
+            cidr: "10.0.0.0/24"
+        - ipBlock:
+            cidr: "10.0.0.0/33"
+        - ipBlock:
+            cidr: "999.0.0.0/24"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'operator.admissionWebhooks.networkPolicy.ingressFrom: invalid ipBlock.cidr "10.0.0.0/33" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: accepts 10.0.0.0/24"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "10.0.0.0/24"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "10.0.0.0/24"
+  - it: "prometheus-exporter scrape: accepts 0.0.0.0/0"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "0.0.0.0/0"
+  - it: "prometheus-exporter scrape: accepts 255.255.255.255/32"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "255.255.255.255/32"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "255.255.255.255/32"
+  - it: "prometheus-exporter scrape: accepts 2001:db8::/64"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "2001:db8::/64"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "2001:db8::/64"
+  - it: "prometheus-exporter scrape: accepts ::/0"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::/0"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "::/0"
+  - it: "prometheus-exporter scrape: accepts ::ffff:192.0.2.1/128"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::ffff:192.0.2.1/128"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "::ffff:192.0.2.1/128"
+  - it: "prometheus-exporter scrape: accepts 2001:db8::192.0.2.1/128"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "2001:db8::192.0.2.1/128"
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: "2001:db8::192.0.2.1/128"
+  - it: "prometheus-exporter scrape: rejects 999.0.0.0/24"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "999.0.0.0/24"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "999.0.0.0/24" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: rejects 10.0.0.256/24"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "10.0.0.256/24"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "10.0.0.256/24" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: rejects 10.0.0.0/33"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "10.0.0.0/33"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "10.0.0.0/33" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: rejects 10.0.0.0"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "10.0.0.0"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "10.0.0.0" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: rejects ::/129"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::/129"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "::/129" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: rejects ::ffff:999.0.2.1/128"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::ffff:999.0.2.1/128"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "::ffff:999.0.2.1/128" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: rejects ::ffff:192.0.2/128"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "::ffff:192.0.2/128"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "::ffff:192.0.2/128" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: rejects fd00::g/64"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "fd00::g/64"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "fd00::g/64" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: rejects not-a-cidr"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - ipBlock:
+            cidr: "not-a-cidr"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "not-a-cidr" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
+  - it: "prometheus-exporter scrape: reports the first invalid peer after a valid one and a selector"
+    template: prometheus-exporter/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.prometheusExporter: enable
+      prometheusExporter.networkPolicy.prometheusIngressFrom:
+        - podSelector:
+            matchLabels:
+              app: client
+        - ipBlock:
+            cidr: "10.0.0.0/24"
+        - ipBlock:
+            cidr: "10.0.0.0/33"
+        - ipBlock:
+            cidr: "999.0.0.0/24"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'prometheusExporter.networkPolicy.prometheusIngressFrom: invalid ipBlock.cidr "10.0.0.0/33" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
