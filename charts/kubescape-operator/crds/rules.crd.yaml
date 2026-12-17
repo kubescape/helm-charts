@@ -71,6 +71,71 @@ spec:
                           - message
                           - uniqueId
                           - ruleExpression
+                      detections:
+                        type: array
+                        description: Sliding event-time windows available to this rule's CEL expressions.
+                        x-kubernetes-list-type: map
+                        x-kubernetes-list-map-keys: [name]
+                        items:
+                          type: object
+                          required: [name, type, eventType, scope, groupBy, threshold, window]
+                          properties:
+                            name:
+                              type: string
+                              minLength: 1
+                              description: Unique within this rule. Used by detection.triggered and detection.cappedCount.
+                            type:
+                              type: string
+                              enum: [threshold, distinct]
+                            eventType:
+                              type: string
+                              enum: [open, exec, ssh]
+                            scope:
+                              type: string
+                              enum: [container, pod, node]
+                            when:
+                              type: array
+                              description: All conditions must match. Omit to count all eligible events of this type.
+                              items:
+                                type: object
+                                required: [field, op, value]
+                                properties:
+                                  field:
+                                    type: string
+                                    pattern: '^event\.[a-zA-Z][a-zA-Z0-9]*$'
+                                  op:
+                                    type: string
+                                    enum: ["==", "!=", "in", "prefix"]
+                                  value:
+                                    description: >-
+                                      A string, integer or boolean literal, or a nonempty list of
+                                      literals for in. The agent checks types against the field.
+                                    x-kubernetes-preserve-unknown-fields: true
+                            groupBy:
+                              type: string
+                              pattern: '^event\.[a-zA-Z][a-zA-Z0-9]*$'
+                              description: Scalar event field identifying a group within the scope.
+                            distinctBy:
+                              type: string
+                              pattern: '^event\.[a-zA-Z][a-zA-Z0-9]*$'
+                              description: Scalar event field identifying a member of a distinct group.
+                            threshold:
+                              type: integer
+                              minimum: 1
+                            window:
+                              type: string
+                              minLength: 1
+                              description: Positive Go duration such as 30s or 5m, subject to agent limits.
+                          oneOf:
+                            - properties:
+                                type:
+                                  enum: [distinct]
+                              required: [distinctBy]
+                            - properties:
+                                type:
+                                  enum: [threshold]
+                              not:
+                                required: [distinctBy]
                       stateWrites:
                         type: array
                         description: >-
