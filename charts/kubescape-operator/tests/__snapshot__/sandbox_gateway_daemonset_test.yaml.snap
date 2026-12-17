@@ -106,10 +106,14 @@ matches the snapshot:
           # Requests decrypted on the TLS chain go to the connection's original destination,
           # over TLS. auto_sni takes the name from the Host and sends none for an IP Host; the
           # upstream certificate is checked against the same name, or the IP by exact match.
+          # Keepalive on every upstream cluster: a NAT gateway forgets an idle connection (AWS: 350 s)
+          # and resets the next request on it (503 UC).
           - name: orig_dst_tls
             type: ORIGINAL_DST
             lb_policy: CLUSTER_PROVIDED
             connect_timeout: 5s
+            upstream_connection_options: &upstream_keepalive
+              tcp_keepalive: { keepalive_time: 10, keepalive_interval: 5, keepalive_probes: 2 }
             typed_extension_protocol_options: &upstream_tls_http
               envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
                 "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
@@ -131,6 +135,7 @@ matches the snapshot:
             type: ORIGINAL_DST
             lb_policy: CLUSTER_PROVIDED
             connect_timeout: 5s
+            upstream_connection_options: *upstream_keepalive
 
           # orig_dst_tls and orig_dst, but each connection is opened in the source pod's network
           # namespace, so the destination sees the pod's address and the pod's network policies
@@ -147,8 +152,7 @@ matches the snapshot:
             typed_extension_protocol_options: *upstream_tls_http
             transport_socket: *upstream_tls
             connection_pool_per_downstream_connection: true
-            upstream_connection_options: &netns_keepalive
-              tcp_keepalive: { keepalive_time: 10, keepalive_interval: 5, keepalive_probes: 2 }
+            upstream_connection_options: *upstream_keepalive
             upstream_bind_config: &netns_bind
               source_address: { address: 0.0.0.0, port_value: 0 }
               extra_source_addresses: [{ address: { address: "::", port_value: 0 } }]
@@ -162,7 +166,7 @@ matches the snapshot:
             lb_policy: CLUSTER_PROVIDED
             connect_timeout: 5s
             connection_pool_per_downstream_connection: true
-            upstream_connection_options: *netns_keepalive
+            upstream_connection_options: *upstream_keepalive
             upstream_bind_config: *netns_bind
 
           # The node controller: the ADS stream.
@@ -334,7 +338,7 @@ matches the snapshot:
       template:
         metadata:
           annotations:
-            checksum/envoy-config: 450844374eac441f2433fedd6397352d6df05cdcb16bfad454fb3ccc933d023a
+            checksum/envoy-config: f02e4a6549fdc8cd0e6923f17a0e3f907a8425ca648204b544afa20590bdbb76
           labels:
             app: sandbox-gateway
             app.kubernetes.io/component: sandbox-gateway
@@ -347,6 +351,15 @@ matches the snapshot:
             kubescape.io/ignore: "true"
             tier: ks-control-plane
         spec:
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/os
+                        operator: In
+                        values:
+                          - linux
           containers:
             - args:
                 - --service-node
@@ -385,7 +398,7 @@ matches the snapshot:
                 limits:
                   memory: 512Mi
                 requests:
-                  cpu: 100m
+                  cpu: 50m
                   memory: 128Mi
               securityContext:
                 allowPrivilegeEscalation: false
@@ -436,7 +449,7 @@ matches the snapshot:
                 limits:
                   memory: 256Mi
                 requests:
-                  cpu: 50m
+                  cpu: 20m
                   memory: 64Mi
               securityContext:
                 allowPrivilegeEscalation: false
@@ -462,6 +475,7 @@ matches the snapshot:
                 - --max-pod-requests=64
                 - --max-node-requests=1024
                 - --otlp-endpoint=
+                - --maps-dir=/sandbox-bpf
                 - --debug-addr=
               env:
                 - name: NODE_NAME
@@ -476,6 +490,8 @@ matches the snapshot:
                       key: account
                       name: cloud-secret
                       optional: true
+                - name: CLUSTER_NAME
+                  value: kind-kind
               image: quay.io/kubescape/sandbox-gateway-processor:v0.0.1
               imagePullPolicy: IfNotPresent
               lifecycle:
@@ -487,7 +503,7 @@ matches the snapshot:
                 limits:
                   memory: 256Mi
                 requests:
-                  cpu: 50m
+                  cpu: 20m
                   memory: 64Mi
               securityContext:
                 allowPrivilegeEscalation: false
@@ -502,30 +518,12 @@ matches the snapshot:
               volumeMounts:
                 - mountPath: /run/kubescape-sandbox
                   name: run
-                - mountPath: /sys/fs/bpf
+                - mountPath: /sandbox-bpf
                   name: bpf
                   readOnly: true
           dnsPolicy: ClusterFirstWithHostNet
           hostNetwork: true
           initContainers:
-            - command:
-                - sh
-                - -c
-                - 'if [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ]; then echo ''sandbox-gateway: node kernel has no net.ipv4.tcp_migrate_req (Linux 5.14 or later required); upgrades would reset queued connections'' >&2; exit 1; fi; sysctl -w net.ipv4.tcp_migrate_req=1'
-              image: envoyproxy/envoy:v1.40.2
-              imagePullPolicy: IfNotPresent
-              name: sysctl
-              resources:
-                limits:
-                  memory: 64Mi
-                requests:
-                  cpu: 10m
-                  memory: 16Mi
-              securityContext:
-                privileged: true
-                readOnlyRootFilesystem: true
-                runAsUser: 0
-              terminationMessagePolicy: FallbackToLogsOnError
             - command:
                 - sh
                 - -c
@@ -596,7 +594,7 @@ matches the snapshot:
                 type: DirectoryOrCreate
               name: run
             - hostPath:
-                path: /sys/fs/bpf
+                path: /sys/fs/bpf/kubescape-sandbox/http
                 type: Directory
               name: bpf
             - emptyDir: {}

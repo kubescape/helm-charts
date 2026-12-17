@@ -34,7 +34,15 @@ cannot list, watch, patch or delete it. The same role also reads the policy obje
 pods, namespaces and nodes for the node view; those rules are listed in the
 gateway feature doc.
 
-No other role in the chart names the resource, and none grants a wildcard on the
+## Who may read it
+
+With the same capability the synchronizer gets `get`, `watch` and `list` on
+`sandboxgatewaynodestatuses` and a `copy` entry in its `config.json`, so each
+node's object reaches the backend. The backend delivers a policy's `http` section
+only after it has these objects, so without the entry no gateway ever receives
+one. The synchronizer cannot write the kind.
+
+No role besides these two names the resource, and none grants a wildcard on the
 `kubescape.io` group, with two things to know:
 
 - The opt-in autoupdater (`capabilities.autoUpgrading: enable`) runs under the
@@ -49,7 +57,8 @@ No other role in the chart names the resource, and none grants a wildcard on the
 `tests/sandbox_gateway_rbac_test.yaml` pins the gateway objects exactly (every
 rule, one subject, names follow `sandboxGateway.name`) and renders every other
 `Role` and `ClusterRole` template of the chart, asserting with a JSONPath filter
-that none lists `sandboxgatewaynodestatuses`. Two controls keep that filter
+that none lists `sandboxgatewaynodestatuses`, except the synchronizer's role, which
+must hold exactly the read rule. Two controls keep that filter
 honest: it must find the resource in the gateway role and a sibling resource in
 node-agent's role. A template that renders nothing under the test values is not
 checked, so a role added later has to be added to the test list.

@@ -19,8 +19,21 @@ limits:
   cpu: "{{`{{ .Resources.Limits.CPU }}`}}"
   memory: "{{`{{ .Resources.Limits.Memory }}`}}"
 {{- else }}
-{{ toYaml .resources | trim }}
+{{- $resources := deepCopy (default dict .resources) }}
+{{- /* Sandbox policy: the chart's default CPU limit is raised (see node-agent.sandboxCPU); any other value is kept. */}}
+{{- if and (include "node-agent.sandboxCPU" .) (kindIs "map" $resources.limits) (eq (toString (get (default dict $resources.limits) "cpu")) "500m") }}
+{{- $_ := set $resources.limits "cpu" "1000m" }}
 {{- end }}
+{{ toYaml $resources | trim }}
+{{- end }}
+{{- end -}}
+
+{{/*
+"true" with sandbox policy or the gateway on: node-agent then needs CPU headroom, or CFS throttling
+fails its gateway health probe (400 ms) and /livez. Raises only chart defaults, never the request.
+*/}}
+{{- define "node-agent.sandboxCPU" -}}
+{{- if or (dig "sandboxPolicy" "enabled" false (default dict .Values.nodeAgent)) (eq (toString .Values.capabilities.sandboxGateway) "enable") }}true{{- end }}
 {{- end -}}
 
 {{/*
@@ -253,7 +266,7 @@ Parameters:
     failureThreshold: 30
     timeoutSeconds: 1
   resources:
-    {{- include "node-agent.resources" (dict "autoscalerMode" .autoscalerMode "resources" .resources) | nindent 4 }}
+    {{- include "node-agent.resources" (dict "autoscalerMode" .autoscalerMode "resources" .resources "Values" .Values) | nindent 4 }}
   env:
     {{- include "node-agent.env" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
   securityContext:

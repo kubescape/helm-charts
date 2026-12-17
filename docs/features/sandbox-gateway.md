@@ -16,13 +16,19 @@ It needs:
   the operator's admission server serves the trust webhook with its certificate, and the
   `initContainer` strategy patches the caBundle of the validating webhook only;
 - Kubernetes 1.30 or later (the native `sleep` preStop action);
-- Linux 5.14 or later on the gateway nodes (`net.ipv4.tcp_migrate_req`). On an older kernel the
-  `sysctl` init container exits 1 with a message saying so, and the pod does not start there;
+- Linux 5.19 or later on the gateway nodes (or a kernel with that change backported) where
+  `kernel.unprivileged_bpf_disabled` is non-zero, the default on most distributions: up to 5.18
+  the kernel refuses every `bpf(2)` command to a process without `CAP_BPF` in effect, opening a
+  pin read-only included, so the processor exits with "operation not permitted". EKS Amazon
+  Linux 2023 kernels are 6.1 or later. `net.ipv4.tcp_migrate_req`, which node-agent sets (see
+  "Upgrades that drain"), needs 5.14; on an older kernel node-agent reports it and upgrades reset
+  queued connections;
 - tags for the node controller, processor and drain helper images
   (`sandboxGateway.*.image.tag`), which have no published release yet;
 - a memory limit on the Envoy container (`sandboxGateway.envoy.resources.limits.memory`);
 - for the redirect itself, `nodeAgent.sandboxPolicy.enabled` and a node-agent release that
-  reads the `sandboxPolicyGateway*` keys.
+  reads the `sandboxPolicyGateway*` keys, including `sandboxPolicyGatewayProcessorGID` (an older
+  one leaves its pins root's and the processor exits with "permission denied").
 
 Rendering fails with a message naming the setting when the operator, operator image, admission
 controller, certificate strategy, Kubernetes version, image tag (a null tag counts as missing)
@@ -37,7 +43,7 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
 |---|---|---|
 | `envoy` | 101:101 (the image's) | Listener `sandboxGateway.listenerPort` (18443) and health listener `sandboxGateway.healthPort` (18444), both from the node controller over delta ADS |
 | `node-controller` | 65532 | Listeners, a leaf certificate for each SNI, the node's intermediate from the operator, the capture config download, the node's `SandboxGatewayNodeStatus` |
-| `processor` | 65532 | Envoy's external processor; opens node-agent's pinned maps under `/sys/fs/bpf` |
+| `processor` | 65532 | Envoy's external processor; opens node-agent's `conns` and `bindings` maps read-only |
 
 - `/run/kubescape-sandbox` is a hostPath (`DirectoryOrCreate`) shared with node-agent and with
   the next pod generation. The `dirs` init container makes it owner 65532, group 101, mode 0750.
@@ -45,8 +51,30 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
   `supplementalGroups: [101]`, so their sockets (0660) are Envoy's group.
 - Envoy's admin socket and its rendered bootstrap are in a pod-private emptyDir
   (`/run/sandbox-gateway`), never in the shared directory.
-- Only the processor mounts `/sys/fs/bpf` (read-only) and keeps `CAP_BPF`. The node controller
-  drops every capability.
+- Only the processor mounts node-agent's redirect pin directory,
+  `/sys/fs/bpf/kubescape-sandbox/http` (`hostPath` type `Directory`, so the pod waits for
+  node-agent to create it), read-only at `/sandbox-bpf` (`--maps-dir=/sandbox-bpf`); the host
+  bpffs root is 0700 and holds node-agent's other pins. node-agent's config gets
+  `sandboxPolicyGatewayProcessorGID: 65532`, the processor's `runAsGroup` (both from the
+  `sandboxGateway.processorGID` helper): node-agent gives that group search on the directory,
+  read on `conns` and `bindings` (every other pin stays 0600) and the lookup socket. The kernel
+  asks no capability to open a pin read-only (since Linux 5.19,
+  `kernel.unprivileged_bpf_disabled` refuses only map creation and program loading), but the
+  runtime's default seccomp profile allows `bpf(2)` only with `CAP_BPF` or `CAP_SYS_ADMIN` in
+  the bounding set. So the processor adds `BPF`. It runs as 65532 with
+  `allowPrivilegeEscalation: false` and the image has no file capabilities, so `CAP_BPF` is never
+  in effect: runtimes set no ambient capabilities. A file capability would raise it, even with
+  `no_new_privs`, because the runtime puts an added capability in the permitted set too; even then
+  it reaches only the two maps, and node-agent makes `bindings` read-only to programs as well
+  (see node-agent's docs/features/sandbox-http-gateway-redirect.md, "Capabilities").
+- No container, init containers included, is privileged or holds `NET_RAW`, `NET_ADMIN`,
+  `SYS_ADMIN`, `SYS_MODULE`, or `BPF` other than bounding-only as above: node-agent counts the
+  gateway as down while one could (its outbound limit on the gateway pod sits on the cgroup
+  socket hooks, and an init container ran before the limit was attached). The same goes for a
+  container that mounts the host bpffs without an explicit non-root user and
+  `allowPrivilegeEscalation: false`. The `dirs` init container keeps only `CHOWN` and `FOWNER`.
+  `netnsUpstream.enabled` gives Envoy `SYS_ADMIN`, so with it node-agent counts the gateway as
+  down.
 - Debug servers are off (`--debug-addr=`). No container declares a port and no Service exposes
   the pod.
 - Every init container has `sandboxGateway.initContainers.resources` and a read-only root
@@ -54,8 +82,16 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
 - Pods get `additionalAnnotations`. The priority class is `sandboxGateway.priorityClassName`,
   else `kubescape-critical` when `configurations.priorityClass.enabled`, else
   `customScheduling.priorityClassName`, like node-agent. An empty `sandboxGateway.nodeSelector`,
-  `tolerations` or `affinity` falls back to the `customScheduling` one, so the gateway lands on
-  the same tainted nodes as node-agent.
+  `tolerations` or `affinity` falls back to node-agent's (`nodeAgent.*`), then to the
+  `customScheduling` one, as node-agent's own does, so the gateway runs on every node node-agent
+  runs on, not only where `customScheduling` places the control plane. All three default to
+  empty. Of an inherited affinity only `nodeAffinity` is kept: a `podAffinity` or
+  `podAntiAffinity` written for node-agent (say, one node-agent per hostname) could keep the
+  gateway off node-agent's own node. A `sandboxGateway.affinity` is used as set. With
+  node-agent's autoscaler or per-group DaemonSets the gateway takes `nodeAgent.nodeSelector` and
+  `nodeAgent.affinity`, not each group's, so it can land where no node-agent runs: nothing is
+  redirected to it there. With the start gate's
+  `startupTaint`, the gateway tolerates that taint too, like node-agent.
 
 ### Envoy
 
@@ -91,14 +127,26 @@ health gate sees as a gateway outage. The chart rolls with `maxSurge: 1, maxUnav
    (`--drain-strategy immediate`) and serves open streams for `sandboxGateway.drainSeconds`
    (30). The node controller and the processor stay up for drain + 3 s (`preStop: sleep`).
    `terminationGracePeriodSeconds` is drain + 15.
-4. The privileged `sysctl` init container sets `net.ipv4.tcp_migrate_req=1` on the node, so
-   connections queued on the old Envoy's sockets move to the new one instead of being reset.
-   The setting is node-wide; pod sysctls are refused on the host network. A kernel without the
-   key (before 5.14) fails the init container with a message naming the requirement, shown in
-   the pod status (`FallbackToLogsOnError`), rather than skipping the write.
+4. node-agent sets `net.ipv4.tcp_migrate_req=1` in the node's network namespace each time its
+   redirect starts, so connections queued on the old Envoy's sockets move to the new one instead
+   of being reset. The setting is node-wide; pod sysctls are refused on the host network, and a
+   privileged init container would make node-agent count the gateway as down. A kernel without
+   the key (before 5.14) is reported by node-agent.
 
 A stream longer than the drain time is cut at the deadline. With `maxSurge: 1` nodes roll one
 at a time, about drain + 15 s each.
+
+The surge pod needs a free slot on its node, CPU and the pods-per-node limit both. On a full
+node the default `kubescape-critical` class (`PreemptLowerPriority`) lets the scheduler evict a
+lower-priority pod for it, once per upgrade on each full node. A class that cannot preempt
+(`preemptionPolicy: Never`, or no class) leaves the surge pod `Pending`: the old pod keeps
+serving, but the rollout stops at that node until room appears. Deleting the old pod by hand
+frees the slot but opens the same fail-open window as the in-place rollout below, so in enforce
+free capacity instead. The escape hatch is `sandboxGateway.updateStrategy` `maxSurge: 0, maxUnavailable: 1`:
+each pod is replaced in place and needs no slot, but the node's gateway is down while the new
+pod starts, so node-agent's gate fails open there and reports it. That is acceptable in audit
+only: a drain without that window is the condition for enforce and for offering `deny`.
+Rendering fails when both values are 0.
 
 `drainctl` is a small static binary copied into an emptyDir by the `drain-helper` init
 container (`sandboxGateway.drainHelper.image`); the Envoy image has no HTTP client.
@@ -134,9 +182,21 @@ mounts, and the processor records nothing. This needs a sandbox-gateway release 
 capture config download.
 
 The processor also gets `ACCOUNT_ID` from the cloud secret (`optional`), the tenant on each
-exported record, and sheds inference requests past `sandboxGateway.maxPodRequests` (64) in
+exported record, `CLUSTER_NAME` (`clusterName`), and sheds inference requests past `sandboxGateway.maxPodRequests` (64) in
 flight per pod or `sandboxGateway.maxNodeRequests` (1024) on the node with the provider's own
 overload error.
+
+### Uploads (ARMO processor)
+
+The ARMO processor build uploads captures over OTLP gRPC to `OTEL_EVENTS_EXPORTER_ENDPOINT`,
+the same variables node-agent reads. The chart copies every `OTEL_EVENTS_*` entry of
+`nodeAgent.env` into the processor's env, then adds `sandboxGateway.processor.env`, whose
+entries win by name (for example `GATEWAY_CAPTURE_MAX_TRANSACTIONS_PER_HOUR`). When the result
+sets `OTEL_EVENTS_EXPORTER_ENDPOINT`, the processor also mounts the cloud secret at
+`/etc/credentials` (its account and access key go on each upload); without it the processor
+gets no mount, and the ARMO build logs its captures instead of uploading. The open processor
+reads none of these. To look up the pod behind a capture (UID and labels), the ARMO processor
+does a `get` on pods, which the cluster role grants.
 
 ### Upstream from the pod's network namespace
 
@@ -195,6 +255,7 @@ The gateway's cluster role (`sandboxGateway.name`):
 | `sandboxgatewaynodestatuses/status` | `update` | same |
 | `sandboxpolicies`, `clustersandboxpolicies` | `get`, `list`, `watch` | the processor's and the node view's informers |
 | `pods`, `namespaces` | `list`, `watch` | the node view (pods by `spec.nodeName` field selector) |
+| `pods` | `get` | the ARMO processor's lookup of the pod behind a capture |
 | `nodes` | `get` | the status object's owner reference |
 
 The operator gets:
@@ -262,3 +323,13 @@ With the capability on, a `sandboxPolicyGateway*` key in `nodeAgent.config.extra
 rendering, since the chart writes those keys itself.
 
 node-agent's NetworkPolicy (with `createEgressRules`) allows TCP `sandboxGateway.healthPort`.
+
+node-agent probes the gateway every 500 ms with a 400 ms timeout. In the dev E2E, node-agent at
+the autoscaler's 5% CPU limit (200m on a 4-CPU node) was throttled in 96% of CFS periods, missed
+probes, and the gate flapped open, sending connections direct. So with sandbox policy or the
+gateway on, the chart raises node-agent's default CPU limit (not its request):
+`nodeAgent.resources.limits.cpu` `500m` to `1000m`, and in autoscaler mode
+`nodeAgent.autoscaler.resourcePercentages.limitCPU` `5` to `25` (about 1 CPU on 4 CPUs, capped
+by `maxResources.cpu`). Any other value is kept; an explicit `500m` or `5` cannot be told from
+the default and is raised too. The operator clamps limits with the same
+`minResources` as requests, so a fixed floor for the limit alone needs an operator change.

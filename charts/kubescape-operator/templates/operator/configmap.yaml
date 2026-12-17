@@ -18,6 +18,11 @@
     {{- $naMinCPU = "200m" }}
   {{- end }}
 {{- end }}
+{{- /* Sandbox policy: the default 5% CPU limit (about 200m on 4 CPUs) throttles node-agent; 25% gives about 1 CPU there. */}}
+{{- $naLimitCPU := .Values.nodeAgent.autoscaler.resourcePercentages.limitCPU }}
+{{- if and (include "node-agent.sandboxCPU" .) (eq (toString $naLimitCPU) "5") }}
+  {{- $naLimitCPU = 25 }}
+{{- end }}
 {{- $excludedControls := list }}
 {{- if not (kindIs "invalid" .Values.excludeControls) }}
   {{- if not (kindIs "slice" .Values.excludeControls) }}
@@ -106,7 +111,7 @@ data:
         "resourcePercentages": {
           "requestCPU": {{ .Values.nodeAgent.autoscaler.resourcePercentages.requestCPU }},
           "requestMemory": {{ .Values.nodeAgent.autoscaler.resourcePercentages.requestMemory }},
-          "limitCPU": {{ .Values.nodeAgent.autoscaler.resourcePercentages.limitCPU }},
+          "limitCPU": {{ $naLimitCPU }},
           "limitMemory": {{ .Values.nodeAgent.autoscaler.resourcePercentages.limitMemory }}
         },
         "minResources": {

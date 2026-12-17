@@ -1,0 +1,56 @@
+suite: kubevuln matchUpstreamKernelHeaders
+templates:
+  - configs/cloudapi-configmap.yaml
+set:
+  clusterName: kind-kind
+tests:
+  - it: leaves the option out by default, so kubevuln keeps its own default
+    asserts:
+      - notMatchRegex:
+          path: data.clusterData
+          pattern: matchUpstreamKernelHeaders
+
+  - it: leaves the option out when it is false
+    set:
+      kubevuln.config.matchUpstreamKernelHeaders: false
+    asserts:
+      - notMatchRegex:
+          path: data.clusterData
+          pattern: matchUpstreamKernelHeaders
+
+  - it: passes the option to kubevuln when it is true
+    set:
+      kubevuln.config.matchUpstreamKernelHeaders: true
+    asserts:
+      - matchRegex:
+          path: data.clusterData
+          pattern: '"matchUpstreamKernelHeaders": true,'
+
+  - it: treats null as the default
+    set:
+      kubevuln.config.matchUpstreamKernelHeaders: null
+    asserts:
+      - notMatchRegex:
+          path: data.clusterData
+          pattern: matchUpstreamKernelHeaders
+
+  - it: rejects a string instead of silently enabling the option
+    set:
+      kubevuln.config.matchUpstreamKernelHeaders: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: "kubevuln.config.matchUpstreamKernelHeaders must be true or false, got false (string)"
+
+  - it: rejects an empty string
+    set:
+      kubevuln.config.matchUpstreamKernelHeaders: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "kubevuln.config.matchUpstreamKernelHeaders must be true or false, got  (string)"
+
+  - it: rejects a number
+    set:
+      kubevuln.config.matchUpstreamKernelHeaders: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: "kubevuln.config.matchUpstreamKernelHeaders must be true or false, got 0 (float64)"
