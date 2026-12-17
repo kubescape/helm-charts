@@ -179,6 +179,17 @@ fields are pruned or rejected.
 The CRDs under `templates/` (the node-agent sensing CRDs, `seccompprofiles`, and
 SandboxPolicy CRDs) are managed by Helm and do upgrade with the release.
 
+### Keeping your settings (`--reuse-values` is rejected)
+
+`helm upgrade --reuse-values` keeps the previous chart's defaults, including its image tags, so the chart
+refuses to render with it when upgrading to a new app version. Use `--reset-then-reuse-values` (Helm 3.14 or
+later), which keeps only the values you set yourself. With an older Helm:
+
+```shell
+helm get values kubescape -n kubescape -o yaml > my-values.yaml
+helm upgrade kubescape kubescape/kubescape-operator -n kubescape -f my-values.yaml
+```
+
 ### Changing the fence object (exec restart fence)
 
 The [exec restart fence runbook](../../docs/features/exec-restart-fence.md)
