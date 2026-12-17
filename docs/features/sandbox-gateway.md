@@ -10,7 +10,7 @@ It needs:
 - `capabilities.operator: enable`: the operator serves the trust webhook and signs each node
   controller's intermediate CA;
 - an operator image with the gateway issuer and trust webhook: `operator.image.tag` newer than
-  v0.2.279. No operator release has them yet, so a release tag up to v0.2.279 fails rendering;
+  v0.2.279, as the chart default v0.2.307 is. A release tag up to v0.2.279 fails rendering;
   a non-release tag (a dev build) is accepted;
 - `capabilities.admissionController: enable` with `certificates.strategy: template`:
   the operator's admission server serves the trust webhook with its certificate, and the
@@ -24,7 +24,7 @@ It needs:
   "Upgrades that drain"), needs 5.14; on an older kernel node-agent reports it and upgrades reset
   queued connections;
 - tags for the node controller, processor and drain helper images
-  (`sandboxGateway.*.image.tag`), which have no published release yet;
+  (`sandboxGateway.*.image.tag`); the chart defaults to sandbox-gateway v0.1.0;
 - a memory limit on the Envoy container (`sandboxGateway.envoy.resources.limits.memory`);
 - for the redirect itself, `nodeAgent.sandboxPolicy.enabled` and a node-agent release that
   reads the `sandboxPolicyGateway*` keys, including `sandboxPolicyGatewayProcessorGID` (an older
@@ -212,7 +212,7 @@ forwards. It needs sandbox-gateway and node-agent images with the netns links
   execs `/usr/local/bin/envoy`, or refuses to), `capabilities: {drop: [ALL], add: [SYS_ADMIN]}` and
   `allowPrivilegeEscalation: true` (the launcher needs it), still uid 101; the custom gateway
   Envoy image (with `envoy-netns-launch`) is required, so rendering fails with the stock
-  `envoyproxy/envoy` image; hostPath mounts of `/var/run/netns` and the link
+  `envoyproxy/envoy` image (use `quay.io/kubescape/sandbox-gateway-envoy:v0.1.0`); hostPath mounts of `/var/run/netns` and the link
   directory, both read-only with `mountPropagation: HostToContainer`;
 - node-agent: `sandboxPolicyGatewayNetnsUpstream: true`, `sandboxPolicyGatewayNetnsLinkDir`, and
   the link directory mounted read-write as a plain hostPath; its privilege settings are
