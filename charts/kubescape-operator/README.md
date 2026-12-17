@@ -173,10 +173,14 @@ custom resources.
 
 > **Runtime rule detections.** Before publishing rules with
 > `spec.rules[].detections`, update `crds/rules.crd.yaml` on existing clusters.
-> Older schemas can silently remove the declarations. To check a test cluster,
-> run `python3 scripts/rules-crd/verify-detections.py --kubeconfig <path>` from
-> the repository root. It uses server-side dry runs and creates no rules.
-> The agent still needs detection windows enabled and compatible rules.
+> Older schemas can silently remove the declarations. The agent validates
+> event types, operators and field names when loading a rule. Enable detection
+> windows on compatible agents before deploying these rules.
+>
+> To check a test cluster, download the
+> [verification script](https://github.com/kubescape/helm-charts/blob/main/scripts/rules-crd/verify-detections.py)
+> and run `python3 verify-detections.py --kubeconfig <path>` from the directory
+> containing the script. It uses server-side dry runs and creates no rules.
 
 > **`capabilities.riskAcceptance`:** the `SecurityException` and `ClusterSecurityException` schemas
 grew per-vulnerability `expiresAt`, `actionStatement`, `response`, `subcomponents`, and the `affected`

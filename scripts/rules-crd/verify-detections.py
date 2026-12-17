@@ -74,13 +74,23 @@ def main():
     }
     check(config)
     check(config, [paths, commands, ssh])
+    # Future agents can extend their field and operator registries without
+    # another CRD upgrade. This check covers admission only.
+    future = dict(
+        paths, eventType="network", groupBy="event.process.parent_pid",
+        distinctBy="event.peer.remote_ip",
+        when=[{"field": "event.peer.dns_name", "op": "suffix", "value": ".example"}],
+    )
+    check(config, [future])
     check(config, [paths, paths], reject=True)
+    check(config, [dict(paths, eventType="")], reject=True)
+    check(config, [dict(paths, when=[{"field": "event.pid", "op": "", "value": 1}])], reject=True)
     check(config, [dict(commands, type="distinct")], reject=True)
     check(config, [dict(paths, type="threshold")], reject=True)
     check(config, [dict(paths, threshold=0)], reject=True)
     check(config, [dict(paths, groupBy="string(event.pid)")], reject=True)
     check(config, [dict(paths, when=[{"field": "event.pid", "op": "=="}])], reject=True)
-    print("Rules admission preserved both valid specs and rejected all invalid declarations.")
+    print("Rules admission preserved all valid specs and rejected all invalid declarations.")
 
 
 if __name__ == "__main__":
