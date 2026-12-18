@@ -117,6 +117,37 @@ class PublicationTests(unittest.TestCase):
         with patch.object(publish, 'pages', return_value=[]):
             publish.ensure_unadopted(pr, head)
 
+    def test_conversion_to_draft_freezes(self):
+        # GitHub names the timeline event convert_to_draft.
+        head, pr = _owned_draft()
+        with patch.object(publish, 'pages', side_effect=[[], [], [], [{'event': 'convert_to_draft', 'actor': {'login': 'alice', 'type': 'User'}}]]):
+            with self.assertRaisesRegex(ValueError, 'readiness'):
+                publish.ensure_unadopted(pr, head)
+
+    def test_human_conversation_comment_freezes(self):
+        head, pr = _owned_draft()
+        comment = {'event': 'commented', 'actor': {'login': 'alice', 'type': 'User'}, 'user': {'login': 'alice', 'type': 'User'}}
+        with patch.object(publish, 'pages', side_effect=[[], [], [], [comment]]):
+            with self.assertRaisesRegex(ValueError, 'conversation comment'):
+                publish.ensure_unadopted(pr, head)
+        for login, kind in ((publish.BOT, 'Bot'), ('coderabbitai[bot]', 'Bot')):
+            bot = {'event': 'commented', 'actor': {'login': login, 'type': kind}, 'user': {'login': login, 'type': kind}}
+            with self.subTest(login=login), patch.object(publish, 'pages', side_effect=[[], [], [], [bot]]):
+                publish.ensure_unadopted(pr, head)
+
+    def test_description_edited_during_publication_is_not_overwritten(self):
+        _, pr = _owned_draft('a' * 40)
+        edited = dict(pr, body='maintainer notes\n' + pr['body'])
+        error, calls = _publish_over_existing_draft(pr, edited)
+        self.assertRegex(str(error), 'edited during publication')
+        self.assertNotIn(('PATCH', f'repos/{publish.REPO}/pulls/1'), calls)
+
+    def test_unchanged_description_is_updated(self):
+        _, pr = _owned_draft('a' * 40)
+        error, calls = _publish_over_existing_draft(pr, pr)
+        self.assertIsNone(error)
+        self.assertIn(('PATCH', f'repos/{publish.REPO}/pulls/1'), calls)
+
     def test_no_updates_do_not_publish(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'plan.json'
@@ -155,6 +186,56 @@ class PublicationTests(unittest.TestCase):
         pr = {'user': {'login': publish.BOT}, 'draft': True, 'base': {'ref': 'main', 'repo': {'full_name': publish.REPO}}, 'head': {'sha': head}, 'body': 'edited\n<!-- component-updates:v1 head=' + head + ' body=' + '0' * 64 + ' -->'}
         with self.assertRaisesRegex(ValueError, 'edited'):
             publish.ensure_unadopted(pr, head)
+
+
+def _publish_over_existing_draft(pr, second_read):
+    """Run publish() over an owned draft; the PR's second read returns second_read."""
+    base, old_head, new_commit, tree = 'b' * 40, pr['head']['sha'], 'c' * 40, 'd' * 40
+    reads = iter([pr, second_read])
+    calls = []
+
+    def fake_api(path, method='GET', data=None):
+        calls.append((method, path))
+        if path == f'repos/{publish.REPO}/git/ref/heads/main':
+            return {'object': {'sha': base}}
+        if path == f'repos/{publish.REPO}/git/matching-refs/heads/{publish.BRANCH}':
+            return [{'ref': 'refs/heads/' + publish.BRANCH, 'object': {'sha': old_head}}]
+        if path == f'repos/{publish.REPO}/pulls/1' and method == 'GET':
+            return next(reads)
+        return {}
+
+    def fake_pages(path):
+        return [pr] if 'pulls?state=open' in path else []
+
+    def fake_run(*args, input=None, env=None):
+        if args[:2] == ('git', 'commit-tree'):
+            return new_commit
+        return {('git', 'rev-parse', 'HEAD'): base,
+                ('git', 'diff', '--name-only'): 'charts/kubescape-operator/values.yaml',
+                ('git', 'write-tree'): tree,
+                ('git', 'rev-parse', f'refs/remotes/origin/{publish.BRANCH}'): old_head,
+                ('git', 'rev-parse', f'{old_head}^{{tree}}'): 'e' * 40}.get(args, '')
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / 'plan.json'
+        path.write_text(json.dumps({'updates': [{'repository': 'storage', 'old': 'v1', 'new': 'v2', 'release': 'url'}], 'skipped': []}))
+        env = {'GITHUB_REPOSITORY': publish.REPO, 'GITHUB_REF': 'refs/heads/main', 'GH_TOKEN': 'x',
+               'GITHUB_SERVER_URL': 'https://github.com', 'GITHUB_RUN_ID': '1'}
+        with patch.dict('os.environ', env), patch.object(publish, 'api', side_effect=fake_api), \
+                patch.object(publish, 'pages', side_effect=fake_pages), patch.object(publish, 'run', side_effect=fake_run):
+            try:
+                publish.publish(str(path), base)
+            except ValueError as error:
+                return error, calls
+    return None, calls
+
+
+def _owned_draft(head='a' * 40):
+    import hashlib
+    body = 'original'
+    return head, {'user': {'login': publish.BOT}, 'draft': True, 'base': {'ref': 'main', 'repo': {'full_name': publish.REPO}},
+                  'head': {'sha': head}, 'number': 1,
+                  'body': body + f"\n<!-- component-updates:v1 head={head} body={hashlib.sha256(body.encode()).hexdigest()} -->"}
 
 
 if __name__ == '__main__':

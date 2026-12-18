@@ -68,9 +68,15 @@ def ensure_unadopted(pr, head):
                     raise ValueError('human or unknown commit on draft')
             elif human(item):
                 raise ValueError('human review activity on draft')
+    # The issue timeline also carries conversation comments ("commented"),
+    # which the pull request review endpoints above do not return.
     for item in pages(f'repos/{REPO}/issues/{pr["number"]}/timeline'):
-        if item.get('event') in ('ready_for_review', 'converted_to_draft') and human(item):
+        if not human(item):
+            continue
+        if item.get('event') in ('ready_for_review', 'convert_to_draft'):
             raise ValueError('human changed draft readiness')
+        if item.get('event') == 'commented':
+            raise ValueError('human conversation comment on draft')
 
 
 def body_for(plan, run_url):
@@ -149,7 +155,8 @@ def publish(plan_path, base):
             print('Candidate is unchanged.')
             return
         if pr:
-            ensure_unadopted(api(f'repos/{REPO}/pulls/{pr["number"]}'), head)
+            pr = api(f'repos/{REPO}/pulls/{pr["number"]}')
+            ensure_unadopted(pr, head)
     if api(f'repos/{REPO}/git/ref/heads/main')['object']['sha'] != base:
         raise ValueError('main changed before publication')
     env = os.environ.copy()
@@ -166,6 +173,15 @@ def publish(plan_path, base):
     body = body_for(plan, run_url)
     body += f'\n<!-- component-updates:v1 head={commit} body={hashlib.sha256(body.encode()).hexdigest()} -->'
     if pr:
+        # A maintainer can edit the description after the adoption check above,
+        # while the commit is pushed. Read it again right before the PATCH and
+        # leave it alone if it changed. GitHub has no conditional update for a
+        # pull request, so an edit made between this read and the PATCH can
+        # still be overwritten; the window is one API round trip. When this
+        # refuses, the new commit is already on the branch, and later runs stop
+        # at the marker check in ensure_unadopted until a maintainer takes over.
+        if (api(f'repos/{REPO}/pulls/{pr["number"]}').get('body') or '') != (pr.get('body') or ''):
+            raise ValueError('draft description was edited during publication; refusing to overwrite it')
         api(f'repos/{REPO}/pulls/{pr["number"]}', 'PATCH', {'body': body})
     else:
         api(f'repos/{REPO}/pulls', 'POST', {'title': 'chore: propose grouped component image updates',
