@@ -24,14 +24,17 @@ release time instead of in the field.
 - **`scripts/gke-allowlist/allowlist-drift.py`** — renders the node-agent and classifies it against an
   allowlist as `no-op`, `digest-only`, or `spec-drift` (exit code 2 on spec-drift).
 - **`scripts/gke-allowlist/check-drift.sh`** — the wrapper the release workflow calls. It renders the
-  node-agent with the full set of optional features enabled (backend server/`API_URL`, HTTP proxy,
-  custom runtime path, kernel-check skip, full malware scan, SBOM scanner, OTEL) so the check
+  node-agent in Autopilot allowlist mode with all optional features enabled (backend server/`API_URL`,
+  HTTP proxy, custom runtime path, kernel-check skip, full malware scan, SBOM scanner, OTEL) so the check
   exercises the maximal privileged surface, then verifies it is a subset of the allowlist.
 - **`scripts/gke-allowlist/build-allowlists.py`, `refresh-digests.py`** — allowlist-repo-side helpers
   (assemble allowlist files; append new node-agent image digests to the mutable `containerImageDigests`
   field). Documented in `scripts/gke-allowlist/README.md`.
-- **`gke-allowlist/armo-kubescape-node-agent-1.40-v2.yaml`** — a vendored copy of the currently approved
-  allowlist, so the gate runs with no network or auth.
+- **`gke-allowlist/armo-kubescape-node-agent-1.41.yaml`** — the merged allowlist from
+  [Gerrit change 18300](https://gke-ap-allowlist-review.googlesource.com/c/ARMO/+/18300),
+  vendored unchanged for offline CI. It permits the SBOM sidecar's `HTTPS_PROXY` and `no_proxy`
+  and the node-agent's `OTEL_METRICS_EXPORTER`. The chart default stays at `1.40-v2` until Google
+  rolls out `1.41`; updating the CI baseline does not change installed clusters.
 
 ## Release behavior
 
@@ -44,7 +47,7 @@ The `03-helm-release.yaml` workflow runs an `allowlist-drift-check` job before p
   The gate then passes with a warning ("set as pass after you opened Gerrit to allowlist").
 
 When drift is intentional, also update the vendored `gke-allowlist/` copy and the chart's
-`nodeAgent.gke.allowlist.name` default to the new allowlist once it is approved.
+`nodeAgent.gke.allowlist.name` default to the new allowlist once it is approved and rolled out.
 
 ## PR behavior
 
@@ -75,7 +78,7 @@ comment step to a `workflow_run`-triggered companion if the repo accepts fork PR
 
 ```bash
 scripts/gke-allowlist/check-drift.sh charts/kubescape-operator \
-  gke-allowlist/armo-kubescape-node-agent-1.40-v2.yaml
+  gke-allowlist/armo-kubescape-node-agent-1.41.yaml
 ```
 
 ## Limitation

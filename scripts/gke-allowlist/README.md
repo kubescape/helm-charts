@@ -4,8 +4,9 @@ Scripts for maintaining the GKE Autopilot **WorkloadAllowlists** that let the no
 Autopilot clusters. Background: [running the node-agent on GKE Autopilot](https://kubescape.io/docs/integrations/kubescape-integration-with-cloud-providers/running-armokubescape-node-agents-on-gke-autopilot-clusters/).
 
 The approved allowlists live in ARMO's Google-managed (Gerrit) repo `gke-ap-allowlist/ARMO`. A copy of
-the current approved allowlist for this chart is vendored under [`../../gke-allowlist/`](../../gke-allowlist/)
-so CI can check the chart against it without network/auth.
+the merged `1.41` allowlist is vendored under [`../../gke-allowlist/`](../../gke-allowlist/)
+so CI can check the chart against it without network/auth. The chart default remains `1.40-v2`
+until Google rolls out `1.41`; merging an allowlist does not establish cluster availability.
 
 ## Why this matters
 
@@ -20,7 +21,7 @@ gradual rollout). The release drift gate (below) catches that before release.
 | Script | Purpose |
 |--------|---------|
 | `allowlist-drift.py` | Classify a chart render vs an allowlist as `no-op` / `digest-only` / `spec-drift`. Exit 2 on spec-drift (CI-gate friendly). |
-| `check-drift.sh` | Wrapper script the release CI calls: renders the node-agent with all optional features on and runs `allowlist-drift.py`. |
+| `check-drift.sh` | Wrapper script the release CI calls: renders in Autopilot allowlist mode with all optional features on, including proxy and SBOM sidecar together, and runs `allowlist-drift.py`. |
 | `build-allowlists.py` | (allowlist-repo side) Assemble final WorkloadAllowlist files from GKE-generated baselines + value overlays + image digests. |
 | `refresh-digests.py` | (allowlist-repo side) Append newly-released node-agent image SHA-256 digests to an approved allowlist's mutable `containerImageDigests` field. |
 
@@ -29,7 +30,7 @@ gradual rollout). The release drift gate (below) catches that before release.
 ```bash
 # public kubescape chart
 scripts/gke-allowlist/check-drift.sh charts/kubescape-operator \
-  gke-allowlist/armo-kubescape-node-agent-1.40-v2.yaml
+  gke-allowlist/armo-kubescape-node-agent-1.41.yaml
 ```
 Exit 0 = covered; exit 2 = drift (the render needs something the allowlist lacks — the output names
 each missing env/mount/container).
@@ -54,7 +55,7 @@ The node-agent's privileged surface changed and needs a **new allowlist version*
 1. Create it in the `ARMO` allowlist repo (see `build-allowlists.py` / the process runbook), open a
    Gerrit change, and get it approved.
 2. Update the vendored copy under `gke-allowlist/` to match, and bump the chart's
-   `nodeAgent.gke.allowlist.name` default.
+   `nodeAgent.gke.allowlist.name` default once Google has rolled out that allowlist.
 3. Re-run the release with the **`BYPASS_ALLOWLIST_DRIFT`** input set to `true` ("set as pass after
    you opened Gerrit to allowlist") while the new allowlist works through approval + rollout.
 
