@@ -234,9 +234,15 @@ It needs a node-agent image with `netns-connector` and a gateway Envoy image wit
   sets its resources, and its memory limit is required: every upstream socket's kernel buffers
   are charged to the connector, not to Envoy (default 512Mi).
 
-Rollout: node-agent (with the connector) first, then the gateway. A gateway that runs before its
-node's connector fails its netns connections closed, and node-agent counts the gateway as down
-until the connector is guarded, so `allow` pods go direct meanwhile.
+Rendering fails with the stock Envoy image and with a node-agent release tag older than v0.3.488
+(before `netns-connector`); other images are not checked.
+
+Rollout: one chart upgrade rolls node-agent (with the connector) and the gateway together, and
+nothing orders them. The gateway pod's own readiness does not include the connector; node-agent's
+gate does: until a node's connector runs and its guard is attached, node-agent counts that node's
+gateway as down, so `allow` pods go direct and `deny` pods fail, and the gateway's netns
+connections fail closed (never from the node's address). Once the connector is guarded the gate
+recovers as after any outage.
 
 `run-envoy.sh` always passes `--disable-hot-restart`, so the chart does not pass it again.
 
