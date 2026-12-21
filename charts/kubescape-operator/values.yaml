@@ -927,18 +927,24 @@ storage:
 
 # Sandbox gateway; see capabilities.sandboxGateway.
 sandboxGateway:
-  # Needs an operator image newer than v0.2.279, and a node-agent that sets net.ipv4.tcp_migrate_req and gives the processor's group (65532) its maps.
+  # Needs an operator image newer than v0.2.279, and a node-agent that gives the processor's group (65532) its maps.
   # -- name of the gateway DaemonSet, service account, cluster role and binding; also its pods' component label
   name: sandbox-gateway
 
   # Ports on the node address. The listener port is also node-agent's redirect target and the trust webhook's gatewayPort.
   listenerPort: 18443
   healthPort: 18444
+  # Blue/green upgrade: a new gateway pod listens on the pair node-agent does not redirect to, and node-agent moves the
+  # redirect to it once it is healthy; only then is it Ready and the old pod drains. Needs node-agent, sandbox-gateway
+  # (node controller, drainctl) and operator images with the handoff. Both 0: the shared-port upgrade, where node-agent
+  # sets net.ipv4.tcp_migrate_req on the node. handoffPort is also excluded from mesh sidecars.
+  handoffPort: 18445
+  handoffHealthPort: 18446
 
   # Longest call kept across an upgrade: Envoy drains this long before it exits.
   drainSeconds: 30
   updateStrategy:
-    # A surge rollout: the new pod listens beside the old one before the old one drains, so an upgrade drops nothing.
+    # A surge rollout: the new pod starts beside the old one, which drains only after the new one is Ready, so an upgrade drops nothing.
     # On a full node the surge pod needs a slot: the default kubescape-critical class preempts a lower-priority pod for it;
     # with a class that cannot preempt (preemptionPolicy: Never, or no class), it stays Pending and the rollout stops there.
     # Escape hatch, audit only: maxSurge: 0 and maxUnavailable: 1 replace each pod in place, needing no slot,
@@ -991,7 +997,7 @@ sandboxGateway:
   # Needs sandbox-gateway and node-agent images with the netns links. Grants the Envoy container SYS_ADMIN (and allowPrivilegeEscalation, for its file capability),
   # mounts /var/run/netns and the link directory (/run/kubescape-sandbox/netns), and mounts the link directory read-write in node-agent (no privilege change).
   # Only symlink links work (containerd, CRI-O: named netns); node-agent's bind-mount fallback for runtimes without named netns needs Bidirectional propagation, which the chart does not set, and fails closed.
-  # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort. Sandboxed pods should drop NET_RAW: on CNIs without source-IP anti-spoofing, a pod holding it could spoof a neighbour's IP and get its network namespace.
+  # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort and handoffPort. Sandboxed pods should drop NET_RAW: on CNIs without source-IP anti-spoofing, a pod holding it could spoof a neighbour's IP and get its network namespace.
   # Requires envoy.image to be the custom gateway Envoy image from sandbox-gateway#46 or later (static envoy-netns-launch, takes envoy args after --), such as quay.io/kubescape/sandbox-gateway-envoy:v0.1.0, not stock envoyproxy/envoy; rendering fails otherwise.
   netnsUpstream:
     # -- see above
@@ -1014,7 +1020,7 @@ sandboxGateway:
     image:
       # -- source code: https://github.com/kubescape/sandbox-gateway
       repository: quay.io/kubescape/sandbox-gateway-node-controller
-      tag: v0.1.0
+      tag: v0.2.0
       pullPolicy: IfNotPresent
     resources:
       requests:
@@ -1027,7 +1033,7 @@ sandboxGateway:
     image:
       # -- source code: https://github.com/kubescape/sandbox-gateway
       repository: quay.io/kubescape/sandbox-gateway-processor
-      tag: v0.1.0
+      tag: v0.2.0
       pullPolicy: IfNotPresent
     # Extra env, after the OTEL_EVENTS_* entries of nodeAgent.env (an entry here wins by name). With an
     # OTEL_EVENTS_EXPORTER_ENDPOINT, the processor also mounts the cloud secret at /etc/credentials to upload.
@@ -1043,7 +1049,7 @@ sandboxGateway:
   drainHelper:
     image:
       repository: quay.io/kubescape/sandbox-gateway-drainctl
-      tag: v0.1.0
+      tag: v0.2.0
       pullPolicy: IfNotPresent
 
   # Resources of the dirs and drain-helper init containers.

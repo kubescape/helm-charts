@@ -20,11 +20,12 @@ It needs:
   `kernel.unprivileged_bpf_disabled` is non-zero, the default on most distributions: up to 5.18
   the kernel refuses every `bpf(2)` command to a process without `CAP_BPF` in effect, opening a
   pin read-only included, so the processor exits with "operation not permitted". EKS Amazon
-  Linux 2023 kernels are 6.1 or later. `net.ipv4.tcp_migrate_req`, which node-agent sets (see
-  "Upgrades that drain"), needs 5.14; on an older kernel node-agent reports it and upgrades reset
-  queued connections;
+  Linux 2023 kernels are 6.1 or later. With the handoff off, `net.ipv4.tcp_migrate_req`, which
+  node-agent sets (see "Upgrades that drain"), needs 5.14; on an older kernel node-agent reports
+  it and upgrades reset queued connections;
 - tags for the node controller, processor and drain helper images
-  (`sandboxGateway.*.image.tag`); the chart defaults to sandbox-gateway v0.1.0;
+  (`sandboxGateway.*.image.tag`); the chart defaults to sandbox-gateway v0.2.0. The handoff
+  (`sandboxGateway.handoffPort`) needs node controller and drain helper images newer than v0.1.0;
 - a memory limit on the Envoy container (`sandboxGateway.envoy.resources.limits.memory`);
 - for the redirect itself, `nodeAgent.sandboxPolicy.enabled` and a node-agent release that
   reads the `sandboxPolicyGateway*` keys, including `sandboxPolicyGatewayProcessorGID` (an older
@@ -32,7 +33,8 @@ It needs:
 
 Rendering fails with a message naming the setting when the operator, operator image, admission
 controller, certificate strategy, Kubernetes version, image tag (a null tag counts as missing)
-or Envoy memory limit requirement is not met, or when
+Envoy memory limit or handoff image requirement is not met, when the four ports are not distinct
+port numbers, or when
 `sandboxGateway.captureConfig.reportReceiverUrl` is set and is not `https`.
 
 ## The DaemonSet
@@ -41,14 +43,19 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
 
 | Container | User | Role |
 |---|---|---|
-| `envoy` | 101:101 (the image's) | Listener `sandboxGateway.listenerPort` (18443) and health listener `sandboxGateway.healthPort` (18444), both from the node controller over delta ADS |
+| `envoy` | 101:101 (the image's) | Listener `sandboxGateway.listenerPort` (18443) and health listener `sandboxGateway.healthPort` (18444), or the handoff pair (18445, 18446), both from the node controller over delta ADS |
 | `node-controller` | 65532 | Listeners, a leaf certificate for each SNI, the node's intermediate from the operator, the capture config download, the node's `SandboxGatewayNodeStatus` |
 | `processor` | 65532 | Envoy's external processor; opens node-agent's `conns` and `bindings` maps read-only |
 
-- `/run/kubescape-sandbox` is a hostPath (`DirectoryOrCreate`) shared with node-agent and with
-  the next pod generation. The `dirs` init container makes it owner 65532, group 101, mode 0750.
-  The node controller and the processor run with `SANDBOX_GATEWAY_SOCKET_GID=101` and
+- `/run/kubescape-sandbox` in the pod is a pod-private emptyDir with the sockets of Envoy, the
+  node controller and the processor, so two pod generations never share or remove each other's
+  sockets. The `dirs` init container makes it owner 65532, group 101, mode 0750. The node
+  controller and the processor run with `SANDBOX_GATEWAY_SOCKET_GID=101` and
   `supplementalGroups: [101]`, so their sockets (0660) are Envoy's group.
+- node-agent's directory, the hostPath `/run/kubescape-sandbox` (`DirectoryOrCreate`), is
+  mounted read-only at `/run/kubescape-sandbox-node` in the processor (its lookup socket,
+  `--lookup-socket`) and in the `handoff-ports` init container (`active-port`). node-agent keeps
+  it searchable by the processor's group only.
 - Envoy's admin socket and its rendered bootstrap are in a pod-private emptyDir
   (`/run/sandbox-gateway`), never in the shared directory.
 - Only the processor mounts node-agent's redirect pin directory,
@@ -114,24 +121,40 @@ chart leaves the flush interval and idle time at the node controller's defaults 
 ### Upgrades that drain
 
 A plain DaemonSet rollout stops the old pod before the new one listens, which node-agent's
-health gate sees as a gateway outage. The chart rolls with `maxSurge: 1, maxUnavailable: 0`:
+health gate sees as a gateway outage. The chart rolls with `maxSurge: 1, maxUnavailable: 0`
+and a blue/green handoff between two port pairs: `listenerPort`/`healthPort` (18443, 18444) and
+`handoffPort`/`handoffHealthPort` (18445, 18446).
 
-1. The new pod starts beside the old one. Both Envoys bind the node ports with `SO_REUSEPORT`
-   (same uid), so no container may declare a `containerPort` or `hostPort`, or the scheduler
-   refuses the second pod. Envoy runs with `--disable-hot-restart`, whose abstract socket would
-   collide on the host network.
-2. The new pod is Ready when its own Envoy reports `/ready` and two active listeners over its
-   admin socket (`drainctl ready`, every 2 s with a 1 s timeout). An HTTP probe of the node port
-   could be answered by the old pod.
-3. The old Envoy's preStop (`drainctl drain -wait <drain>s`) stops its listeners at once
-   (`--drain-strategy immediate`) and serves open streams for `sandboxGateway.drainSeconds`
-   (30). The node controller and the processor stay up for drain + 3 s (`preStop: sleep`).
-   `terminationGracePeriodSeconds` is drain + 15.
-4. node-agent sets `net.ipv4.tcp_migrate_req=1` in the node's network namespace each time its
-   redirect starts, so connections queued on the old Envoy's sockets move to the new one instead
-   of being reset. The setting is node-wide; pod sysctls are refused on the host network, and a
-   privileged init container would make node-agent count the gateway as down. A kernel without
-   the key (before 5.14) is reported by node-agent.
+1. The new pod starts beside the old one. Its `handoff-ports` init container (`drainctl color`)
+   reads node-agent's `active-port`, the listener port the redirect uses, and takes the other
+   pair, once per pod (`ports.json` in the pod's socket directory). The node controller builds
+   the listeners on that pair (`--ports-file`). No container declares a `containerPort` or
+   `hostPort`, or the scheduler would refuse the second pod. Envoy runs with
+   `--disable-hot-restart`, whose abstract socket would collide on the host network.
+2. node-agent probes both health ports. Once the new pod has been healthy for the gate's
+   `healthyFor` (10 s) and is newer than the old one (its `startedAt` on `/healthz/certs`), and
+   node-agent has its outbound limit on it, node-agent writes the new port into its redirect
+   map, then `active-port`. New connections go to the new pod; open ones stay on the old one.
+3. The new pod is Ready (the processor's `drainctl ready`, every 2 s with a 1 s timeout) when its
+   own Envoy reports `/ready` and two active listeners over its admin socket, and `active-port`
+   names its listener. An HTTP probe of a node port could be answered by the other pod.
+4. Only then does the DaemonSet controller stop the old pod. Its Envoy's preStop
+   (`drainctl drain -wait <drain>s`) stops its listeners at once (`--drain-strategy immediate`)
+   and serves open streams for `sandboxGateway.drainSeconds` (30). The node controller and the
+   processor stay up for drain + 3 s (`preStop: sleep`). `terminationGracePeriodSeconds` is
+   drain + 15.
+
+No new connection reaches a closing listener, so no host sysctl is needed. If node-agent is
+down, the redirect does not move: the new pod stays unready, the old one keeps serving, and the
+rollout waits on that node until node-agent is back. On meshed pods the trust webhook excludes
+both listener ports from the sidecar; a meshed pod admitted by an operator without
+`gatewayHandoffPort` needs a restart once its node's redirect moves to `handoffPort`.
+
+With `handoffPort` and `handoffHealthPort` 0 the two pods share `listenerPort` with
+`SO_REUSEPORT` instead, and node-agent sets `net.ipv4.tcp_migrate_req=1` in the node's network
+namespace each time its redirect starts, so connections queued on the old Envoy's sockets move
+to the new one instead of being reset. A kernel without the key (before 5.14) is reported by
+node-agent.
 
 A stream longer than the drain time is cut at the deadline. With `maxSurge: 1` nodes roll one
 at a time, about drain + 15 s each.
@@ -304,7 +327,9 @@ goes direct. The release namespace and `kube-system` are excluded.
 ## node-agent keys
 
 With `nodeAgent.sandboxPolicy.enabled` too, node-agent's config gets
-`sandboxPolicyGatewayEnabled`, the two ports, `sandboxPolicyGatewayTrustNamespace`, the gate
+`sandboxPolicyGatewayEnabled`, the two ports, the handoff ports
+(`sandboxPolicyGatewayHandoffPort`, `sandboxPolicyGatewayHandoffHealthPort`, when set),
+`sandboxPolicyGatewayTrustNamespace`, the gate
 timers (`sandboxPolicyGatewayProbeInterval`, `ProbeTimeout`, `HealthyFor`,
 `CertificateMargin`), and the outbound limit node-agent puts on the gateway pods (a
 NetworkPolicy does not apply to host-network pods):
@@ -322,7 +347,8 @@ NetworkPolicy does not apply to host-network pods):
 With the capability on, a `sandboxPolicyGateway*` key in `nodeAgent.config.extra` fails
 rendering, since the chart writes those keys itself.
 
-node-agent's NetworkPolicy (with `createEgressRules`) allows TCP `sandboxGateway.healthPort`.
+node-agent's NetworkPolicy (with `createEgressRules`) allows TCP `sandboxGateway.healthPort`,
+and `sandboxGateway.handoffHealthPort` with the handoff.
 
 node-agent probes the gateway every 500 ms with a 400 ms timeout. In the dev E2E, node-agent at
 the autoscaler's 5% CPU limit (200m on a 4-CPU node) was throttled in 96% of CFS periods, missed

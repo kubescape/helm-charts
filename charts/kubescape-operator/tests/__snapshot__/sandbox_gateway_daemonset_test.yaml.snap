@@ -387,13 +387,6 @@ matches the snapshot:
                       - -wait
                       - 30s
               name: envoy
-              readinessProbe:
-                exec:
-                  command:
-                    - /sandbox-gateway-bin/drainctl
-                    - ready
-                periodSeconds: 2
-                timeoutSeconds: 1
               resources:
                 limits:
                   memory: 512Mi
@@ -410,7 +403,7 @@ matches the snapshot:
                 runAsUser: 101
               volumeMounts:
                 - mountPath: /run/kubescape-sandbox
-                  name: run
+                  name: sock
                 - mountPath: /run/sandbox-gateway
                   name: admin
                 - mountPath: /etc/envoy
@@ -430,6 +423,7 @@ matches the snapshot:
                 - --leaf-ttl=1h
                 - --listener-port=18443
                 - --health-port=18444
+                - --ports-file=/run/kubescape-sandbox/ports.json
                 - --debug-addr=
               env:
                 - name: NODE_NAME
@@ -438,7 +432,7 @@ matches the snapshot:
                       fieldPath: spec.nodeName
                 - name: SANDBOX_GATEWAY_SOCKET_GID
                   value: "101"
-              image: quay.io/kubescape/sandbox-gateway-node-controller:v0.0.1
+              image: quay.io/kubescape/sandbox-gateway-node-controller:v0.2.1
               imagePullPolicy: IfNotPresent
               lifecycle:
                 preStop:
@@ -461,7 +455,7 @@ matches the snapshot:
                 runAsUser: 65532
               volumeMounts:
                 - mountPath: /run/kubescape-sandbox
-                  name: run
+                  name: sock
                 - mountPath: /run/sandbox-gateway
                   name: admin
                 - mountPath: /var/run/secrets/sandbox-gateway
@@ -476,6 +470,7 @@ matches the snapshot:
                 - --max-node-requests=1024
                 - --otlp-endpoint=
                 - --maps-dir=/sandbox-bpf
+                - --lookup-socket=/run/kubescape-sandbox-node/lookup.sock
                 - --debug-addr=
               env:
                 - name: NODE_NAME
@@ -492,13 +487,22 @@ matches the snapshot:
                       optional: true
                 - name: CLUSTER_NAME
                   value: kind-kind
-              image: quay.io/kubescape/sandbox-gateway-processor:v0.0.1
+              image: quay.io/kubescape/sandbox-gateway-processor:v0.2.1
               imagePullPolicy: IfNotPresent
               lifecycle:
                 preStop:
                   sleep:
                     seconds: 33
               name: processor
+              readinessProbe:
+                exec:
+                  command:
+                    - /sandbox-gateway-bin/drainctl
+                    - ready
+                    - -ports=/run/kubescape-sandbox/ports.json
+                    - -active=/run/kubescape-sandbox-node/active-port
+                periodSeconds: 2
+                timeoutSeconds: 1
               resources:
                 limits:
                   memory: 256Mi
@@ -517,7 +521,16 @@ matches the snapshot:
                 runAsUser: 65532
               volumeMounts:
                 - mountPath: /run/kubescape-sandbox
+                  name: sock
+                - mountPath: /run/kubescape-sandbox-node
                   name: run
+                  readOnly: true
+                - mountPath: /run/sandbox-gateway
+                  name: admin
+                  readOnly: true
+                - mountPath: /sandbox-gateway-bin
+                  name: bin
+                  readOnly: true
                 - mountPath: /sandbox-bpf
                   name: bpf
                   readOnly: true
@@ -550,7 +563,7 @@ matches the snapshot:
                 runAsUser: 0
               volumeMounts:
                 - mountPath: /run/kubescape-sandbox
-                  name: run
+                  name: sock
                 - mountPath: /run/sandbox-gateway
                   name: admin
             - command:
@@ -558,7 +571,7 @@ matches the snapshot:
                 - install
                 - -to
                 - /sandbox-gateway-bin/drainctl
-              image: quay.io/kubescape/sandbox-gateway-drainctl:v0.0.1
+              image: quay.io/kubescape/sandbox-gateway-drainctl:v0.2.1
               imagePullPolicy: IfNotPresent
               name: drain-helper
               resources:
@@ -578,6 +591,38 @@ matches the snapshot:
               volumeMounts:
                 - mountPath: /sandbox-gateway-bin
                   name: bin
+            - command:
+                - drainctl
+                - color
+                - -ports=/run/kubescape-sandbox/ports.json
+                - -active=/run/kubescape-sandbox-node/active-port
+                - -listener-port=18443
+                - -health-port=18444
+                - -handoff-port=18445
+                - -handoff-health-port=18446
+              image: quay.io/kubescape/sandbox-gateway-drainctl:v0.2.1
+              imagePullPolicy: IfNotPresent
+              name: handoff-ports
+              resources:
+                limits:
+                  memory: 64Mi
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+                runAsGroup: 65532
+                runAsUser: 65532
+              volumeMounts:
+                - mountPath: /run/kubescape-sandbox
+                  name: sock
+                - mountPath: /run/kubescape-sandbox-node
+                  name: run
+                  readOnly: true
           nodeSelector:
             kubernetes.io/os: linux
           priorityClassName: kubescape-critical
@@ -593,6 +638,8 @@ matches the snapshot:
                 path: /run/kubescape-sandbox
                 type: DirectoryOrCreate
               name: run
+            - emptyDir: {}
+              name: sock
             - hostPath:
                 path: /sys/fs/bpf/kubescape-sandbox/http
                 type: Directory

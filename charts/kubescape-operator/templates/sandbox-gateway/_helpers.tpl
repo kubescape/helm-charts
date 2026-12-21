@@ -7,6 +7,11 @@
 {{- if and (include "sandboxGateway.enabled" .) (dig "netnsUpstream" "enabled" false .Values.sandboxGateway) }}true{{- end }}
 {{- end }}
 
+{{/* The blue/green handoff: both handoff ports set. */}}
+{{- define "sandboxGateway.handoff" -}}
+{{- if and (include "sandboxGateway.enabled" .) .Values.sandboxGateway.handoffPort .Values.sandboxGateway.handoffHealthPort }}true{{- end }}
+{{- end }}
+
 {{/* Directory of <pod IP> links to the pods' network namespaces; node-agent writes it, the gateway reads it. */}}
 {{- define "sandboxGateway.netnsLinkDir" -}}
 /run/kubescape-sandbox/netns
@@ -86,6 +91,26 @@ sandbox-gateway-root-ca
 {{- end }}
 {{- if and (eq (toString $gw.updateStrategy.maxSurge) "0") (eq (toString $gw.updateStrategy.maxUnavailable) "0") }}
 {{- fail "sandboxGateway.updateStrategy: maxSurge and maxUnavailable cannot both be 0 (surge: maxSurge 1, maxUnavailable 0; in place: maxSurge 0, maxUnavailable 1)" }}
+{{- end }}
+{{- $ports := list (int $gw.listenerPort) (int $gw.healthPort) }}
+{{- if or $gw.handoffPort $gw.handoffHealthPort }}
+{{- $ports = concat $ports (list (int $gw.handoffPort) (int $gw.handoffHealthPort)) }}
+{{- end }}
+{{- range $ports }}
+{{- if or (lt . 1) (gt . 65535) }}
+{{- fail (printf "sandboxGateway ports must be port numbers (handoffPort and handoffHealthPort both set, or both 0), got %v" $ports) }}
+{{- end }}
+{{- end }}
+{{- if ne (len $ports) (len (uniq $ports)) }}
+{{- fail (printf "sandboxGateway listenerPort, healthPort, handoffPort and handoffHealthPort must differ, got %v" $ports) }}
+{{- end }}
+{{- if include "sandboxGateway.handoff" $ }}
+{{- range $name := list "nodeController" "drainHelper" }}
+{{- $tag := regexReplaceAll "@.*$" (toString (get (get $gw $name) "image").tag) "" }}
+{{- if and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.1.0" $tag) }}
+{{- fail (printf "sandboxGateway.handoffPort needs a sandboxGateway.%s image newer than v0.1.0 (drainctl color, --ports-file), got %s; set handoffPort and handoffHealthPort to 0 for the shared-port upgrade" $name $tag) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if lt (int $gw.drainSeconds) 1 }}
 {{- fail "sandboxGateway.drainSeconds must be a positive number of seconds" }}
