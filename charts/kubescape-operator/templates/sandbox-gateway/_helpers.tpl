@@ -89,7 +89,7 @@ sandbox-gateway-root-ca
 {{- if not (dig "limits" "memory" "" (default dict $gw.envoy.resources)) }}
 {{- fail "sandboxGateway.envoy.resources.limits.memory is required (Envoy's heap limit is set from it at start)" }}
 {{- end }}
-{{- $naTag := regexReplaceAll "@.*$" (toString .Values.nodeAgent.image.tag) "" }}
+{{- $naTag := regexReplaceAll "-.*$" (regexReplaceAll "@.*$" (toString .Values.nodeAgent.image.tag) "") "" }}
 {{- if and (dig "netnsUpstream" "enabled" false $gw) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $naTag) (semverCompare "<0.3.488" $naTag) }}
 {{- fail (printf "sandboxGateway.netnsUpstream.enabled requires a node-agent image with netns-connector, newer than v0.3.487 (got nodeAgent.image.tag %s)" (toString .Values.nodeAgent.image.tag)) }}
 {{- end }}
