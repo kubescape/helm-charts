@@ -12,6 +12,11 @@
 /run/kubescape-sandbox/netns
 {{- end }}
 
+{{/* The netns connector's socket directory: root-owned, written by node-agent's connector only. */}}
+{{- define "sandboxGateway.netnsConnectorDir" -}}
+/run/kubescape-sandbox-connector
+{{- end }}
+
 {{/* node-agent's redirect pin directory on the host bpffs; the processor mounts only it. */}}
 {{- define "sandboxGateway.pinDir" -}}
 /sys/fs/bpf/kubescape-sandbox/http
@@ -74,7 +79,7 @@ sandbox-gateway-root-ca
 {{- fail (printf "capabilities.sandboxGateway requires Kubernetes 1.30 or later (the gateway's preStop sleep action), got %s" .Capabilities.KubeVersion.Version) }}
 {{- end }}
 {{- if and (dig "netnsUpstream" "enabled" false $gw) (eq $gw.envoy.image.repository "envoyproxy/envoy") }}
-{{- fail "sandboxGateway.netnsUpstream.enabled requires sandboxGateway.envoy.image to be the custom gateway Envoy image (with envoy-netns-launch), not stock envoyproxy/envoy" }}
+{{- fail "sandboxGateway.netnsUpstream.enabled requires sandboxGateway.envoy.image to be the custom gateway Envoy image (with the netns shim), not stock envoyproxy/envoy" }}
 {{- end }}
 {{- range $name := list "nodeController" "processor" "drainHelper" }}
 {{- if empty (get (get $gw $name) "image").tag }}
@@ -83,6 +88,9 @@ sandbox-gateway-root-ca
 {{- end }}
 {{- if not (dig "limits" "memory" "" (default dict $gw.envoy.resources)) }}
 {{- fail "sandboxGateway.envoy.resources.limits.memory is required (Envoy's heap limit is set from it at start)" }}
+{{- end }}
+{{- if and (dig "netnsUpstream" "enabled" false $gw) (not (dig "netnsUpstream" "connector" "resources" "limits" "memory" "" $gw)) }}
+{{- fail "sandboxGateway.netnsUpstream.connector.resources.limits.memory is required (every upstream socket's buffers are charged to the connector)" }}
 {{- end }}
 {{- if and (eq (toString $gw.updateStrategy.maxSurge) "0") (eq (toString $gw.updateStrategy.maxUnavailable) "0") }}
 {{- fail "sandboxGateway.updateStrategy: maxSurge and maxUnavailable cannot both be 0 (surge: maxSurge 1, maxUnavailable 0; in place: maxSurge 0, maxUnavailable 1)" }}

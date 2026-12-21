@@ -260,7 +260,7 @@ tests:
   asserts:
   - matchRegex:
       path: data["config.json"]
-      pattern: '"sandboxPolicyGatewayNetnsUpstream": true,\s*"sandboxPolicyGatewayNetnsLinkDir": "/run/kubescape-sandbox/netns",'
+      pattern: '"sandboxPolicyGatewayNetnsUpstream": true,\s*"sandboxPolicyGatewayNetnsLinkDir": "/run/kubescape-sandbox/netns",\s*"sandboxPolicyGatewayNetnsConnectorContainer": "netns-connector",'
 - it: with netnsUpstream off, node-agent keeps its privilege setting and has no link mount
   template: node-agent/daemonset.yaml
   asserts:
@@ -305,3 +305,63 @@ tests:
   - equal:
       path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.privileged
       value: false
+- it: with netnsUpstream off, node-agent runs no netns connector
+  template: node-agent/daemonset.yaml
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: with netnsUpstream, the netns connector runs from node-agent's image with only the capabilities it needs
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].command
+      value: ["/usr/bin/netns-connector"]
+  - matchRegex:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].image
+      pattern: ':v0.3.999$'
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].securityContext
+      value:
+        runAsUser: 0
+        runAsGroup: 0
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+          add: ["SYS_ADMIN", "SETUID", "SYS_PTRACE", "NET_ADMIN", "CHOWN"]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].resources.limits.memory
+      value: 512Mi
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].readinessProbe.exec.command
+      value: ["/usr/bin/netns-connector", "-check"]
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-netns
+        mountPath: /var/run/netns
+        readOnly: true
+        mountPropagation: HostToContainer
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: sandbox-gateway-netns-links
+        mountPath: /run/kubescape-sandbox/netns
+        readOnly: true
+        mountPropagation: HostToContainer
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-run
+        mountPath: /run/kubescape-sandbox-connector
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: netns-connector-run
+        hostPath:
+          path: /run/kubescape-sandbox-connector
+          type: DirectoryOrCreate

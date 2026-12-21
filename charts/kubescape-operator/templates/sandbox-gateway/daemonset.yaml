@@ -112,25 +112,17 @@ spec:
                 fieldRef:
                   fieldPath: spec.nodeName
             {{- if $netns }}
-            # run-envoy.sh starts Envoy through envoy-netns-launch, which raises CAP_SYS_ADMIN to ambient.
+            # run-envoy.sh loads the netns shim: node-agent's connector opens each upstream socket in the pod's namespace.
             - name: SANDBOX_GATEWAY_NETNS_UPSTREAM
               value: "true"
             {{- end }}
           securityContext:
             runAsUser: 101
             runAsGroup: 101
-            {{- if $netns }}
-            # File capabilities are not applied under no-new-privileges.
-            allowPrivilegeEscalation: true
-            {{- else }}
             allowPrivilegeEscalation: false
-            {{- end }}
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-              {{- if $netns }}
-              add: ["SYS_ADMIN"]
-              {{- end }}
           # This pod's own Envoy over its admin socket: an HTTP probe of the node port may reach the other generation.
           readinessProbe:
             exec:
@@ -158,15 +150,10 @@ spec:
             - name: tmp
               mountPath: /tmp
             {{- if $netns }}
-            # The named network namespaces and node-agent's links to them; bind-mount links need HostToContainer.
-            - name: netns
-              mountPath: /var/run/netns
+            # The connector's socket; root-owned and read-only here, so Envoy cannot replace it.
+            - name: netns-connector
+              mountPath: {{ include "sandboxGateway.netnsConnectorDir" . }}
               readOnly: true
-              mountPropagation: HostToContainer
-            - name: netns-links
-              mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
-              readOnly: true
-              mountPropagation: HostToContainer
             {{- end }}
         - name: node-controller
           image: "{{ $gw.nodeController.image.repository }}:{{ $gw.nodeController.image.tag }}"
@@ -347,13 +334,9 @@ spec:
             path: {{ include "sandboxGateway.pinDir" . }}
             type: Directory
         {{- if $netns }}
-        - name: netns
+        - name: netns-connector
           hostPath:
-            path: /var/run/netns
-            type: DirectoryOrCreate
-        - name: netns-links
-          hostPath:
-            path: {{ include "sandboxGateway.netnsLinkDir" . }}
+            path: {{ include "sandboxGateway.netnsConnectorDir" . }}
             type: DirectoryOrCreate
         {{- end }}
         # Envoy's admin socket and rendered bootstrap: private to this pod, never in the shared directory.

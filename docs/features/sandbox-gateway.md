@@ -73,8 +73,7 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
   socket hooks, and an init container ran before the limit was attached). The same goes for a
   container that mounts the host bpffs without an explicit non-root user and
   `allowPrivilegeEscalation: false`. The `dirs` init container keeps only `CHOWN` and `FOWNER`.
-  `netnsUpstream.enabled` gives Envoy `SYS_ADMIN`, so with it node-agent counts the gateway as
-  down.
+  `netnsUpstream.enabled` adds no capability to the gateway: node-agent's connector holds it.
 - Debug servers are off (`--debug-addr=`). No container declares a port and no Service exposes
   the pod.
 - Every init container has `sandboxGateway.initContainers.resources` and a read-only root
@@ -201,27 +200,43 @@ does a `get` on pods, which the cluster role grants.
 ### Upstream from the pod's network namespace
 
 `sandboxGateway.netnsUpstream.enabled` (off by default; with it off nothing renders differently)
-makes Envoy open every upstream connection inside the source pod's network namespace, so
+makes every upstream connection leave from inside the source pod's network namespace, so
 destinations see the pod's address and the pod's NetworkPolicies apply to what the gateway
-forwards. It needs sandbox-gateway and node-agent images with the netns links
-(sandbox-gateway#46 or later, which ships the static `envoy-netns-launch`, and node-agent#1262). An image built from the short-lived #45 setpriv wrapper was never released and does not start with this chart. With it on, the chart sets together:
+forwards. Envoy holds no capability for it: a `netns-connector` container in node-agent's
+DaemonSet opens each upstream socket in the pod's namespace, only for a live redirected
+connection and only to its original destination, and hands it to Envoy over a unix socket.
+It needs a node-agent image with `netns-connector` and a gateway Envoy image with the netns shim
+(both from SUB-10693). With it on, the chart sets together:
 
-- node controller: `--netns-upstream` and `--netns-link-dir=/run/kubescape-sandbox/netns`;
-- Envoy: `SANDBOX_GATEWAY_NETNS_UPSTREAM=true` (`run-envoy.sh` then starts plain `envoy`
-  through `envoy-netns-launch`, a static launcher that raises `CAP_SYS_ADMIN` to ambient and
-  execs `/usr/local/bin/envoy`, or refuses to), `capabilities: {drop: [ALL], add: [SYS_ADMIN]}` and
-  `allowPrivilegeEscalation: true` (the launcher needs it), still uid 101; the custom gateway
-  Envoy image (with `envoy-netns-launch`) is required, so rendering fails with the stock
-  `envoyproxy/envoy` image (use `quay.io/kubescape/sandbox-gateway-envoy:v0.1.0`); hostPath mounts of `/var/run/netns` and the link
-  directory, both read-only with `mountPropagation: HostToContainer`;
-- node-agent: `sandboxPolicyGatewayNetnsUpstream: true`, `sandboxPolicyGatewayNetnsLinkDir`, and
-  the link directory mounted read-write as a plain hostPath; its privilege settings are
-  untouched. Symlink links reach the gateway without mount propagation (containerd and CRI-O
-  create named namespaces). node-agent's bind-mount fallback, for runtimes without named
-  namespaces, needs `Bidirectional` propagation, which the chart does not set: it is not
-  supported and fails closed (the gateway sees an empty file and refuses the connection).
-  node-agent reads `/var/run/netns` through its `/host`
-  mount, so that needs no mount of its own.
+- node controller: `--netns-upstream` and `--netns-link-dir=/run/kubescape-sandbox/netns` (a
+  virtual prefix the shim intercepts; Envoy never opens it);
+- Envoy: `SANDBOX_GATEWAY_NETNS_UPSTREAM=true` (`run-envoy.sh` then loads the shim with
+  `LD_PRELOAD`), still uid 101 with `capabilities: {drop: [ALL]}` and
+  `allowPrivilegeEscalation: false`; the connector's socket directory
+  `/run/kubescape-sandbox-connector` read-only (a root-owned hostPath, so Envoy cannot replace the
+  socket). The custom gateway Envoy image is required, so rendering fails with the stock
+  `envoyproxy/envoy` image;
+- node-agent: `sandboxPolicyGatewayNetnsUpstream: true`, `sandboxPolicyGatewayNetnsLinkDir`,
+  `sandboxPolicyGatewayNetnsConnectorContainer: netns-connector`, and the link directory mounted
+  read-write as a plain hostPath; its privilege settings are untouched. Symlink links reach the
+  connector without mount propagation (containerd and CRI-O create named namespaces).
+  node-agent's bind-mount fallback, for runtimes without named namespaces, needs
+  `Bidirectional` propagation, which the chart does not set: it is not supported and fails
+  closed;
+- the `netns-connector` container, from node-agent's image: root with `drop: [ALL]` and only
+  `SYS_ADMIN` (`setns`), `SETUID` (`setfsuid`: the upstream sockets belong to uid 101),
+  `SYS_PTRACE` (the pod's and the host's namespaces under `/proc`), `NET_ADMIN`
+  (`BPF_PROG_QUERY` on its own cgroup) and `CHOWN` (the socket's group 101);
+  `allowPrivilegeEscalation: false` and a read-only root. Mounts: the socket directory
+  read-write, the link directory and `/var/run/netns` read-only with `HostToContainer`, the host
+  bpffs and `/sys/fs/cgroup` read-only. Its readiness probe (`netns-connector -check`) passes once
+  node-agent's guard is attached to its cgroup. `sandboxGateway.netnsUpstream.connector.resources`
+  sets its resources, and its memory limit is required: every upstream socket's kernel buffers
+  are charged to the connector, not to Envoy (default 512Mi).
+
+Rollout: node-agent (with the connector) first, then the gateway. A gateway that runs before its
+node's connector fails its netns connections closed, and node-agent counts the gateway as down
+until the connector is guarded, so `allow` pods go direct meanwhile.
 
 `run-envoy.sh` always passes `--disable-hot-restart`, so the chart does not pass it again.
 

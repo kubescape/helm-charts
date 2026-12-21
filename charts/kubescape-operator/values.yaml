@@ -988,14 +988,26 @@ sandboxGateway:
     deniedCIDRs: []
 
   # Open every upstream connection inside the source pod's network namespace, so the pod's address and NetworkPolicies apply to what the gateway forwards.
-  # Needs sandbox-gateway and node-agent images with the netns links. Grants the Envoy container SYS_ADMIN (and allowPrivilegeEscalation, for its file capability),
-  # mounts /var/run/netns and the link directory (/run/kubescape-sandbox/netns), and mounts the link directory read-write in node-agent (no privilege change).
+  # Envoy holds no capability: a netns-connector container in node-agent's DaemonSet (node-agent's image) opens each upstream socket in the pod's
+  # namespace, only for a live redirected connection and only to its original destination, and hands it to Envoy over a root-owned socket
+  # (/run/kubescape-sandbox-connector). node-agent writes the links (/run/kubescape-sandbox/netns) and guards the connector's cgroup.
+  # Needs a node-agent image with netns-connector and a gateway Envoy image with the netns shim (sandbox-gateway with the connector), not stock envoyproxy/envoy; rendering fails with stock.
   # Only symlink links work (containerd, CRI-O: named netns); node-agent's bind-mount fallback for runtimes without named netns needs Bidirectional propagation, which the chart does not set, and fails closed.
   # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort. Sandboxed pods should drop NET_RAW: on CNIs without source-IP anti-spoofing, a pod holding it could spoof a neighbour's IP and get its network namespace.
-  # Requires envoy.image to be the custom gateway Envoy image from sandbox-gateway#46 or later (static envoy-netns-launch, takes envoy args after --), such as quay.io/kubescape/sandbox-gateway-envoy:v0.1.0, not stock envoyproxy/envoy; rendering fails otherwise.
   netnsUpstream:
     # -- see above
     enabled: false
+    connector:
+      # -- The connector's resources. The memory limit is required: every upstream socket's kernel buffers are charged to it, not to Envoy.
+      # Size it for the gateway's concurrent upstream connections (roughly 256 KiB each under load, more on fast long streams); past it the kernel
+      # shrinks socket buffers and may restart the connector, which fails only new connections until it is back.
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
 
   envoy:
     image:

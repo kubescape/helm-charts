@@ -9,11 +9,13 @@
 #   ENVOY_BOOTSTRAP       the bootstrap (default /etc/envoy/envoy.yaml)
 #   ENVOY_RENDERED        where the bootstrap with the limit is written (default
 #                         /run/sandbox-gateway/envoy.yaml)
-#   SANDBOX_GATEWAY_NETNS_UPSTREAM  true runs Envoy with CAP_SYS_ADMIN, for the node
-#                         controller's -netns-upstream: after the steps below, which run
-#                         unprivileged, envoy-netns-launch raises it to ambient and execs envoy,
-#                         or refuses to. The container must add SYS_ADMIN and allow privilege
-#                         escalation. Unset or false runs envoy with no capability, as before.
+#   SANDBOX_GATEWAY_NETNS_UPSTREAM  true loads the netns shim (LD_PRELOAD), for the node
+#                         controller's -netns-upstream: node-agent's connector opens each upstream
+#                         socket in the source pod's network namespace. Envoy holds no capability.
+#   ENVOY_NETNS_SHIM      the shim (default /usr/local/lib/sandbox-gateway/libnetns_shim.so)
+#   NETNS_SHIM_CONNECTOR  the connector's socket (default
+#                         /run/kubescape-sandbox-connector/connector.sock)
+#   NETNS_SHIM_PREFIX     the node controller's -netns-link-dir (default /run/kubescape-sandbox/netns)
 #
 # With neither a memory limit nor ENVOY_MAX_HEAP_BYTES, Envoy does not start. Arguments are
 # passed to Envoy. Hot restart is off: on the host network its socket would clash with
@@ -77,6 +79,13 @@ if ! grep -Eq "max_heap_size_bytes: $heap( |$)" "$out"; then
 fi
 echo "run-envoy: heap limit $heap bytes (memory limit ${limit:-none}), netns upstream $netns" >&2
 if [ "$netns" = true ]; then
-  exec "${ENVOY_NETNS_LAUNCH:-envoy-netns-launch}" -- -c "$out" --disable-hot-restart "$@"
+  shim=${ENVOY_NETNS_SHIM:-/usr/local/lib/sandbox-gateway/libnetns_shim.so}
+  if [ ! -f "$shim" ]; then
+    echo "run-envoy: netns upstream needs the shim, and $shim is missing" >&2
+    exit 1
+  fi
+  export LD_PRELOAD="$shim"
+  export NETNS_SHIM_CONNECTOR="${NETNS_SHIM_CONNECTOR:-/run/kubescape-sandbox-connector/connector.sock}"
+  export NETNS_SHIM_PREFIX="${NETNS_SHIM_PREFIX:-/run/kubescape-sandbox/netns}"
 fi
 exec "${ENVOY_BIN:-envoy}" -c "$out" --disable-hot-restart "$@"

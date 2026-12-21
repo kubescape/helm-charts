@@ -452,6 +452,22 @@ Parameters:
   hostPath:
     path: {{ include "sandboxGateway.netnsLinkDir" . }}
     type: DirectoryOrCreate
+- name: netns-connector-run
+  hostPath:
+    path: {{ include "sandboxGateway.netnsConnectorDir" . }}
+    type: DirectoryOrCreate
+- name: netns-connector-netns
+  hostPath:
+    path: /var/run/netns
+    type: DirectoryOrCreate
+- name: netns-connector-bpffs
+  hostPath:
+    path: /sys/fs/bpf
+    type: Directory
+- name: netns-connector-cgroup
+  hostPath:
+    path: /sys/fs/cgroup
+    type: Directory
 {{- end }}
 {{- include "fenceSelector.volumes" . }}
 {{- if .Values.nodeAgent.volumes }}
@@ -616,6 +632,9 @@ containers:
 {{ include "node-agent.sbomScannerContainer" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list) | trim | nindent 0 }}
 {{- end }}
 {{ include "node-agent.container" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
+{{- if include "sandboxGateway.netnsUpstream" . }}
+{{ include "node-agent.netnsConnectorContainer" . | trim | nindent 0 }}
+{{- end }}
 nodeSelector:
 {{- if .autoscalerMode }}
   kubernetes.io/os: linux
@@ -721,3 +740,57 @@ template:
     {{- include "node-agent.podSpec" (dict "Values" .Values "Chart" .Chart "Release" .Release "Capabilities" .Capabilities "components" .components "checksums" .checksums "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources "nodeSelector" .nodeSelector "includeSbomScanner" .includeSbomScanner) | nindent 4 }}
 {{- end -}}
 
+
+
+{{/*
+Netns connector container: opens the sandbox gateway's upstream sockets in the source pod's network
+namespace for the gateway's Envoy, which holds no capability. node-agent guards its cgroup.
+Parameters: the root context.
+*/}}
+{{- define "node-agent.netnsConnectorContainer" -}}
+{{- $c := .Values.sandboxGateway.netnsUpstream.connector }}
+- name: netns-connector
+  image: "{{ .Values.nodeAgent.image.repository }}:{{ .Values.nodeAgent.image.tag }}"
+  imagePullPolicy: {{ .Values.nodeAgent.image.pullPolicy }}
+  command: ["/usr/bin/netns-connector"]
+  args:
+    - --socket={{ include "sandboxGateway.netnsConnectorDir" . }}/connector.sock
+    - --link-dir={{ include "sandboxGateway.netnsLinkDir" . }}
+    - --pin-dir={{ include "sandboxGateway.pinDir" . }}
+  # Ready once node-agent's guard is attached to this container's cgroup; it serves nothing before.
+  readinessProbe:
+    exec:
+      command: ["/usr/bin/netns-connector", "-check"]
+    periodSeconds: 10
+    timeoutSeconds: 5
+  resources:
+    {{- toYaml $c.resources | nindent 4 }}
+  securityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+      # setns (SYS_ADMIN), setfsuid (SETUID), the pod's namespace and the host cgroup namespace (SYS_PTRACE),
+      # BPF_PROG_QUERY on its own cgroup (NET_ADMIN), the socket's group (CHOWN).
+      add: ["SYS_ADMIN", "SETUID", "SYS_PTRACE", "NET_ADMIN", "CHOWN"]
+  volumeMounts:
+    - name: netns-connector-run
+      mountPath: {{ include "sandboxGateway.netnsConnectorDir" . }}
+    - name: sandbox-gateway-netns-links
+      mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
+      readOnly: true
+      mountPropagation: HostToContainer
+    - name: netns-connector-netns
+      mountPath: /var/run/netns
+      readOnly: true
+      mountPropagation: HostToContainer
+    - name: netns-connector-bpffs
+      mountPath: /sys/fs/bpf
+      readOnly: true
+      mountPropagation: HostToContainer
+    - name: netns-connector-cgroup
+      mountPath: /sys/fs/cgroup
+      readOnly: true
+{{- end -}}
