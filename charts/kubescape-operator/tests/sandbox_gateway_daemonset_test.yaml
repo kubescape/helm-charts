@@ -741,6 +741,18 @@ tests:
   - equal:
       path: spec.template.spec.nodeSelector
       value: {kubernetes.io/os: linux}
+- it: names the Envoy ConfigMap per content, so a pod's containers restart with their own generation's files
+  template: sandbox-gateway/configmap.yaml
+  asserts:
+  - matchRegex:
+      path: metadata.name
+      pattern: '^sandbox-gateway-envoy-[0-9a-f]{10}$'
+- it: mounts the Envoy ConfigMap of its own generation (the snapshot pins it to the rendered ConfigMap's name)
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.volumes[?(@.name == "envoy-config")].configMap.name
+      pattern: '^sandbox-gateway-envoy-[0-9a-f]{10}$'
 - it: ships the Envoy bootstrap and the heap-limit start script
   template: sandbox-gateway/configmap.yaml
   asserts:

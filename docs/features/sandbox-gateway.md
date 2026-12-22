@@ -94,9 +94,15 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
 
 ### Envoy
 
-The ConfigMap `<sandboxGateway.name>-envoy`, mounted at `/etc/envoy`, holds the bootstrap
+The ConfigMap `<sandboxGateway.name>-envoy-<hash>`, mounted at `/etc/envoy`, holds the bootstrap
 (`assets/sandbox-gateway-envoy.yaml`) and `run-envoy.sh` (`assets/sandbox-gateway-run-envoy.sh`),
-copies of `deploy/envoy/` in kubescape/sandbox-gateway. Envoy is started with
+copies of `deploy/envoy/` in kubescape/sandbox-gateway. Its name carries the first 10 hex digits of
+their sha256, so each pod generation mounts its own copy: during a rollout or rollback, a container
+of a pod from the other generation that restarts runs the script its image and mounts were rendered
+for, never the newer one projected into a shared ConfigMap. Helm deletes the previous generation's
+ConfigMap on the upgrade; a running pod keeps what the kubelet already projected (a deleted
+ConfigMap is not re-projected), so its containers still restart with it. A chart release that
+changes either file rolls every gateway once (the surge rollout above), netns upstream on or off. Envoy is started with
 `sh /etc/envoy/run-envoy.sh`: the script reads the container's memory limit from its cgroup,
 writes the bootstrap with the overload manager's `max_heap_size_bytes` at 80% of it to
 `/run/sandbox-gateway/envoy.yaml`, and execs Envoy on that. Without a memory limit it refuses to

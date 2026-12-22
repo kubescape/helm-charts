@@ -126,3 +126,13 @@ https://{{ .Values.operator.name }}.{{ .Values.ksNamespace }}.svc:{{ .Values.san
 {{- define "sandboxGateway.podSelector" -}}
 app.kubernetes.io/component={{ .Values.sandboxGateway.name }},app.kubernetes.io/instance={{ .Release.Name }}
 {{- end }}
+
+{{/*
+The Envoy bootstrap and run-envoy.sh ConfigMap, named per content: a pod keeps the files of its own
+generation (a container restart during a rollout or rollback runs the script its image and mounts
+were rendered for), never a newer generation's live update.
+*/}}
+{{- define "sandboxGateway.envoyConfigName" -}}
+{{- $sum := print (.Files.Get "assets/sandbox-gateway-envoy.yaml") (.Files.Get "assets/sandbox-gateway-run-envoy.sh") | sha256sum | trunc 10 -}}
+{{- printf "%s-envoy-%s" .Values.sandboxGateway.name $sum -}}
+{{- end -}}

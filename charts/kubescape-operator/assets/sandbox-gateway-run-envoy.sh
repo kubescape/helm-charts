@@ -18,6 +18,8 @@
 #   NETNS_SHIM_PREFIX     the node controller's -netns-link-dir (default /run/kubescape-sandbox/netns)
 #   NETNS_CONNECTOR_CHECK the command that checks the connector serves (default netns-connector-check);
 #                         Envoy starts only once it exits 0
+#   NETNS_SHIM_CHECK      the command run with "-shim" under LD_PRELOAD of the shim; it must exit 0
+#                         (default netns-connector-check), else Envoy does not start
 #
 # With neither a memory limit nor ENVOY_MAX_HEAP_BYTES, Envoy does not start. Arguments are
 # passed to Envoy. Hot restart is off: on the host network its socket would clash with
@@ -84,6 +86,12 @@ if [ "$netns" = true ]; then
   shim=${ENVOY_NETNS_SHIM:-/usr/local/lib/sandbox-gateway/libnetns_shim.so}
   if [ ! -f "$shim" ]; then
     echo "run-envoy: netns upstream needs the shim, and $shim is missing" >&2
+    exit 1
+  fi
+  # glibc ignores a preload it cannot load; Envoy would then listen and fail every netns connection.
+  shimcheck=${NETNS_SHIM_CHECK:-netns-connector-check}
+  if ! why=$(LD_PRELOAD="$shim" "$shimcheck" -shim 2>&1); then
+    echo "run-envoy: the netns shim $shim does not load: $why" >&2
     exit 1
   fi
   export NETNS_SHIM_CONNECTOR="${NETNS_SHIM_CONNECTOR:-/run/kubescape-sandbox-connector/connector.sock}"
