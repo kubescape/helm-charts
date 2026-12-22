@@ -102,7 +102,7 @@ spec:
             - drainctl
             - color
             - -ports=/run/kubescape-sandbox/ports.json
-            - -active=/run/kubescape-sandbox-node/active-port
+            - -active=/run/kubescape-sandbox-handoff/active-port
             - -listener-port={{ $gw.listenerPort }}
             - -health-port={{ $gw.healthPort }}
             - -handoff-port={{ $gw.handoffPort }}
@@ -126,8 +126,8 @@ spec:
           volumeMounts:
             - name: sock
               mountPath: /run/kubescape-sandbox
-            - name: run
-              mountPath: /run/kubescape-sandbox-node
+            - name: handoff
+              mountPath: /run/kubescape-sandbox-handoff
               readOnly: true
         {{- end }}
       # No ports or hostPort on any container: the surge pod must schedule beside the old one.
@@ -335,10 +335,10 @@ spec:
                 - ready
                 {{- if $handoff }}
                 - -ports=/run/kubescape-sandbox/ports.json
-                - -active=/run/kubescape-sandbox-node/active-port
+                - -active=/run/kubescape-sandbox-handoff/active-port
                 {{- else if include "sandboxGateway.drainctlChecksRedirect" . }}
                 # Turning the handoff off: not ready while node-agent still redirects to the handoff port.
-                - -active=/run/kubescape-sandbox-node/active-port
+                - -active=/run/kubescape-sandbox-handoff/active-port
                 - -listener-port={{ $gw.listenerPort }}
                 {{- end }}
             periodSeconds: 2
@@ -353,9 +353,13 @@ spec:
           volumeMounts:
             - name: sock
               mountPath: /run/kubescape-sandbox
-            # node-agent's lookup socket and active-port.
+            # node-agent's lookup socket.
             - name: run
               mountPath: /run/kubescape-sandbox-node
+              readOnly: true
+            # node-agent's active port: a directory no gateway pod keeps sockets in, so only node-agent writes it.
+            - name: handoff
+              mountPath: /run/kubescape-sandbox-handoff
               readOnly: true
             - name: admin
               mountPath: /run/sandbox-gateway
@@ -406,10 +410,15 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       volumes:
-        # node-agent's directory: its lookup socket and active-port.
+        # node-agent's directory: its lookup socket.
         - name: run
           hostPath:
             path: /run/kubescape-sandbox
+            type: DirectoryOrCreate
+        # node-agent's active port, root's 0755.
+        - name: handoff
+          hostPath:
+            path: /run/kubescape-sandbox-handoff
             type: DirectoryOrCreate
         # This pod's own sockets, never shared with the other generation. Without the handoff both pods share
         # listenerPort, so they share the socket directory too, as before the handoff: the old processor answers the

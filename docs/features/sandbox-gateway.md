@@ -57,8 +57,11 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
   `supplementalGroups: [101]`, so their sockets (0660) are Envoy's group.
 - node-agent's directory, the hostPath `/run/kubescape-sandbox` (`DirectoryOrCreate`), is
   mounted read-only at `/run/kubescape-sandbox-node` in the processor (its lookup socket,
-  `--lookup-socket`) and in the `handoff-ports` init container (`active-port`). node-agent keeps
-  it searchable by the processor's group only.
+  `--lookup-socket`).
+- node-agent's `active-port` (the listener port its redirect uses) is in a directory of its own,
+  the hostPath `/run/kubescape-sandbox-handoff` (root's, 0755), mounted read-only in the processor
+  and the `handoff-ports` init container. No gateway pod keeps sockets there, so only node-agent
+  writes it, also while a shared-port gateway owns `/run/kubescape-sandbox`.
 - Envoy's admin socket and its rendered bootstrap are in a pod-private emptyDir
   (`/run/sandbox-gateway`), never in the shared directory.
 - Only the processor mounts node-agent's redirect pin directory,
@@ -153,8 +156,8 @@ pairs: `listenerPort`/`healthPort` (18443, 18444) and `handoffPort`/`handoffHeal
 No new connection reaches a closing listener, so no host sysctl is needed. If node-agent is
 down, the redirect does not move: the new pod stays unready, the old one keeps serving, and the
 rollout waits on that node until node-agent is back. On meshed pods the trust webhook excludes
-both listener ports from the sidecar; a meshed pod admitted by an operator without
-`gatewayHandoffPort` needs a restart once its node's redirect moves to `handoffPort`.
+both listener ports from the sidecar; meshed pods are recreated before the redirect can move to
+`handoffPort`, as "On, step one" below describes, not after.
 
 With `handoffPort` and `handoffHealthPort` 0 the two pods share `listenerPort` with
 `SO_REUSEPORT` instead, and node-agent sets `net.ipv4.tcp_migrate_req=1` in the node's network

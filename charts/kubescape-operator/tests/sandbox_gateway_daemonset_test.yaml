@@ -98,7 +98,7 @@ tests:
       path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe
       value:
         exec:
-          command: [/sandbox-gateway-bin/drainctl, ready, -ports=/run/kubescape-sandbox/ports.json, -active=/run/kubescape-sandbox-node/active-port]
+          command: [/sandbox-gateway-bin/drainctl, ready, -ports=/run/kubescape-sandbox/ports.json, -active=/run/kubescape-sandbox-handoff/active-port]
         periodSeconds: 2
         timeoutSeconds: 1
   - equal:
@@ -205,8 +205,19 @@ tests:
   # node-agent's directory: only the processor (lookup socket) and the handoff-ports init container, read-only.
   - contains:
       path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
-      content: {name: run, mountPath: /run/kubescape-sandbox-node, readOnly: true}
+      content: {name: handoff, mountPath: /run/kubescape-sandbox-handoff, readOnly: true}
   - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content: {name: handoff, mountPath: /run/kubescape-sandbox-handoff, readOnly: true}
+  # node-agent's active port has a directory of its own, no gateway container writes there.
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: handoff
+        hostPath:
+          path: /run/kubescape-sandbox-handoff
+          type: DirectoryOrCreate
+  - notContains:
       path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].volumeMounts
       content: {name: run, mountPath: /run/kubescape-sandbox-node, readOnly: true}
   - notExists:
@@ -557,7 +568,7 @@ tests:
       value: handoff-ports
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].command
-      value: [drainctl, color, -ports=/run/kubescape-sandbox/ports.json, -active=/run/kubescape-sandbox-node/active-port, -listener-port=18443, -health-port=18444, -handoff-port=18445, -handoff-health-port=18446]
+      value: [drainctl, color, -ports=/run/kubescape-sandbox/ports.json, -active=/run/kubescape-sandbox-handoff/active-port, -listener-port=18443, -health-port=18444, -handoff-port=18445, -handoff-health-port=18446]
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].image
       value: quay.io/kubescape/sandbox-gateway-drainctl:v0.2.1
@@ -575,7 +586,7 @@ tests:
   # Turning the handoff off while node-agent redirects to 18445: the old pod keeps serving until it moves back.
   - equal:
       path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
-      value: [/sandbox-gateway-bin/drainctl, ready, -active=/run/kubescape-sandbox-node/active-port, -listener-port=18443]
+      value: [/sandbox-gateway-bin/drainctl, ready, -active=/run/kubescape-sandbox-handoff/active-port, -listener-port=18443]
 - it: without the handoff ports and with drainctl v0.1.0, checks only Envoy for readiness
   template: sandbox-gateway/daemonset.yaml
   set:

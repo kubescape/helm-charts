@@ -504,7 +504,7 @@ matches the snapshot:
                     - /sandbox-gateway-bin/drainctl
                     - ready
                     - -ports=/run/kubescape-sandbox/ports.json
-                    - -active=/run/kubescape-sandbox-node/active-port
+                    - -active=/run/kubescape-sandbox-handoff/active-port
                 periodSeconds: 2
                 timeoutSeconds: 1
               resources:
@@ -528,6 +528,9 @@ matches the snapshot:
                   name: sock
                 - mountPath: /run/kubescape-sandbox-node
                   name: run
+                  readOnly: true
+                - mountPath: /run/kubescape-sandbox-handoff
+                  name: handoff
                   readOnly: true
                 - mountPath: /run/sandbox-gateway
                   name: admin
@@ -599,7 +602,7 @@ matches the snapshot:
                 - drainctl
                 - color
                 - -ports=/run/kubescape-sandbox/ports.json
-                - -active=/run/kubescape-sandbox-node/active-port
+                - -active=/run/kubescape-sandbox-handoff/active-port
                 - -listener-port=18443
                 - -health-port=18444
                 - -handoff-port=18445
@@ -629,8 +632,8 @@ matches the snapshot:
               volumeMounts:
                 - mountPath: /run/kubescape-sandbox
                   name: sock
-                - mountPath: /run/kubescape-sandbox-node
-                  name: run
+                - mountPath: /run/kubescape-sandbox-handoff
+                  name: handoff
                   readOnly: true
           nodeSelector:
             kubernetes.io/os: linux
@@ -647,6 +650,10 @@ matches the snapshot:
                 path: /run/kubescape-sandbox
                 type: DirectoryOrCreate
               name: run
+            - hostPath:
+                path: /run/kubescape-sandbox-handoff
+                type: DirectoryOrCreate
+              name: handoff
             - emptyDir: {}
               name: sock
             - hostPath:
