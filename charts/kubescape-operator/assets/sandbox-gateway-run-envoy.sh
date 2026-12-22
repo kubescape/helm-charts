@@ -99,15 +99,16 @@ if [ "$netns" = true ]; then
   # Envoy listens only once the node's connector serves: until then the pod is not ready, and a
   # rollout keeps the previous gateway serving.
   check=${NETNS_CONNECTOR_CHECK:-netns-connector-check}
-  waited=0
+  start=$(date +%s)
+  tries=0
   until why=$("$check" "$NETNS_SHIM_CONNECTOR" 2>&1); do
-    if [ $((waited % 30)) -eq 0 ]; then
+    if [ $((tries % 30)) -eq 0 ]; then
       echo "run-envoy: waiting for node-agent's netns connector: $why" >&2
     fi
-    waited=$((waited + 1))
+    tries=$((tries + 1))
     sleep 1
   done
-  echo "run-envoy: the netns connector serves (waited ${waited}s)" >&2
+  echo "run-envoy: the netns connector serves (waited $(($(date +%s) - start))s)" >&2
   export LD_PRELOAD="$shim"
 fi
 exec "${ENVOY_BIN:-envoy}" -c "$out" --disable-hot-restart "$@"
