@@ -165,9 +165,14 @@ node-agent.
 Turning the handoff on or off takes two upgrades each, with node-agent, operator, node controller
 and drain helper images that carry the handoff throughout:
 
-- **On, step one:** set `sandboxGateway.trustWebhook.handoffPort` to the handoff port (18445) and
-  recreate the meshed sandboxed pods (a rollout restart of their owners; a container restart does
-  not run admission again), so every sidecar excludes the port before the redirect can move there.
+- **On, step one:** set `sandboxGateway.trustWebhook.handoffPort` to the handoff port (18445). The
+  operator restarts with the new config, and with no operator pod serving, the webhook
+  (`failurePolicy: Ignore`) admits pods unprepared. So wait for its rollout (`kubectl -n <release
+  namespace> rollout status deployment/<operator.name>`, `operator` by default), then recreate the
+  meshed sandboxed pods (a rollout restart of their owners; a container restart does not run
+  admission again), and check that each one's `traffic.sidecar.istio.io/excludeOutboundPorts` or
+  `config.linkerd.io/skip-outbound-ports` lists 18445, so every sidecar excludes the port before
+  the redirect can move there.
   Rendering refuses the handoff until this value equals `handoffPort`.
 - **On, step two:** set `handoffPort` and `handoffHealthPort` (18445, 18446). If node-agent rolls
   first, it writes `active-port` and the next gateway pod takes the other pair: a handoff. If the
