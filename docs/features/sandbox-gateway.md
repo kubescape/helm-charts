@@ -174,7 +174,8 @@ and drain helper images that carry the handoff throughout:
   gateway rolls first, there is no `active-port` yet, so the new pod takes pair A beside the old one
   and is Ready on Envoy alone: that rollout is still the shared-port upgrade (node-agent, still in
   shared mode, has set `tcp_migrate_req`), and the next one is a handoff.
-- **Off, step one:** set `handoffPort` and `handoffHealthPort` to 0. Keep the images, keep
+- **Off, step one:** set `handoffPort` and `handoffHealthPort` to 0. Keep the images (node-agent
+  with the handoff moves the redirect back; v0.3.474 and older cannot), keep
   `trustWebhook.handoffPort`, and with node-agent egress rules (`createEgressRules`) set
   `sandboxGateway.drainingHealthPort` to the old `handoffHealthPort`, which node-agent keeps
   probing. A shared-port pod's readiness also runs `drainctl ready -active ... -listener-port
@@ -197,7 +198,9 @@ and drain helper images that carry the handoff throughout:
 The shared-port readiness check runs with a drain helper whose version the chart can read and is
 newer than v0.1.0 (the default repository and a `vX.Y.Z` tag, a `-suffix` or `@sha256:` digest
 dropped). For a tag it cannot read (a mirror, a dev build) it is off unless
-`sandboxGateway.drainHelper.checksRedirect` is true; false turns it off for any tag.
+`sandboxGateway.drainHelper.checksRedirect` is true; false turns it off for any tag. During
+"Off, step one" the check must run: a readable release newer than v0.1.0 with `checksRedirect`
+unset, or `checksRedirect: true` for any other capable build, never `false`.
 
 Without the handoff, both gateway pods share `listenerPort`, and they share the socket directory
 too (the hostPath `/run/kubescape-sandbox`, as before the handoff): the old processor answers the
