@@ -161,6 +161,29 @@ namespace each time its redirect starts, so connections queued on the old Envoy'
 to the new one instead of being reset. A kernel without the key (before 5.14) is reported by
 node-agent.
 
+Turning the handoff on or off is a rollout of its own, in either order of the gateway and
+node-agent DaemonSets:
+
+- **On.** If node-agent rolls first, it writes `active-port` and the next gateway pod takes the
+  other pair: a handoff. If the gateway rolls first, there is no `active-port` yet, so the new pod
+  takes pair A beside the old one and is Ready on Envoy alone: that first rollout is the
+  shared-port upgrade above (node-agent, still in shared mode, has set `tcp_migrate_req`), and the
+  next one is a handoff.
+- **Off.** A shared-port pod's readiness also runs `drainctl ready -active ... -listener-port
+  <listenerPort>` (any drainctl but a release up to v0.1.0): it is not Ready while `active-port`
+  names another port. If the redirect is on `handoffPort` when the gateway rolls, the new pod on
+  `listenerPort` stays unready and the old one keeps serving. node-agent started with the handoff
+  off keeps the redirect on the port its pinned map holds, probes that pod on the health port it
+  kept, and moves the redirect back to `listenerPort` once that pod is healthy and limited.
+  Then it writes `active-port` and the new pod turns Ready. With no `active-port`, the pod is
+  Ready, as before.
+
+The handoff's release checks judge only tags of the form `vX.Y.Z`. A dev or digest-only
+`nodeAgent.image.tag` or `operator.image.tag` must come from a build with the handoff (node-agent
+moves the redirect between the pairs, the operator excludes `handoffPort` from mesh sidecars). A
+node-agent build without it leaves the new gateway pod unready, so a surge rollout stalls rather
+than dropping traffic.
+
 A stream longer than the drain time is cut at the deadline. With `maxSurge: 1` nodes roll one
 at a time, about drain + 15 s each.
 

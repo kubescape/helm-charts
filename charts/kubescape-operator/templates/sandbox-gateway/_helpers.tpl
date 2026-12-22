@@ -7,6 +7,12 @@
 {{- if and (include "sandboxGateway.enabled" .) (dig "netnsUpstream" "enabled" false .Values.sandboxGateway) }}true{{- end }}
 {{- end }}
 
+{{/* A drainctl that checks the redirect in shared-port mode: any tag but a release up to v0.1.0. */}}
+{{- define "sandboxGateway.drainctlChecksRedirect" -}}
+{{- $tag := regexReplaceAll "@.*$" (toString .Values.sandboxGateway.drainHelper.image.tag) "" }}
+{{- if not (and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.1.0" $tag)) }}true{{- end }}
+{{- end }}
+
 {{/* The blue/green handoff: both handoff ports set. */}}
 {{- define "sandboxGateway.handoff" -}}
 {{- if and (include "sandboxGateway.enabled" .) .Values.sandboxGateway.handoffPort .Values.sandboxGateway.handoffHealthPort }}true{{- end }}

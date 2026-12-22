@@ -560,7 +560,7 @@ tests:
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].image
       value: quay.io/kubescape/sandbox-gateway-drainctl:v0.2.1
-- it: without the handoff ports, shares one port pair and checks only Envoy for readiness
+- it: without the handoff ports, shares one port pair and is ready only once the redirect is on its port
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.handoffPort: 0
@@ -571,6 +571,17 @@ tests:
   - notContains:
       path: spec.template.spec.containers[?(@.name == "node-controller")].args
       content: --ports-file=/run/kubescape-sandbox/ports.json
+  # Turning the handoff off while node-agent redirects to 18445: the old pod keeps serving until it moves back.
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready, -active=/run/kubescape-sandbox-node/active-port, -listener-port=18443]
+- it: without the handoff ports and with drainctl v0.1.0, checks only Envoy for readiness
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.handoffPort: 0
+    sandboxGateway.handoffHealthPort: 0
+    sandboxGateway.drainHelper.image.tag: v0.1.0
+  asserts:
   - equal:
       path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
       value: [/sandbox-gateway-bin/drainctl, ready]
