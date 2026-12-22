@@ -198,3 +198,23 @@ tests:
   - equal:
       path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
       value: [/sandbox-gateway-bin/drainctl, ready, -active=/run/kubescape-sandbox-handoff/active-port, -listener-port=18443]
+- it: accepts private v0.0.x releases of node-agent and the operator with the handoff
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    <<: *handoff
+    nodeAgent.image.repository: quay.io/armosec/private-node-agent
+    nodeAgent.image.tag: v0.0.668
+    operator.image.repository: quay.io/armosec/operator
+    operator.image.tag: v0.0.5
+    # node-agent's own configmap reads v0.0.x as a release before v0.3.389, which needs a control root (not this guard).
+    nodeAgent.sandboxPolicy.controlRoot: /run/kubescape-sandbox-control
+  asserts:
+  - hasDocuments:
+      count: 1
+- it: still refuses an old operator release from the default repository
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    operator.image.tag: v0.2.279
+  asserts:
+  - failedTemplate:
+      errorPattern: newer than v0.2.279
