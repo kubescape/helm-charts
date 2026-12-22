@@ -101,7 +101,9 @@ their sha256, so each pod generation mounts its own copy: during a rollout or ro
 of a pod from the other generation that restarts runs the script its image and mounts were rendered
 for, never the newer one projected into a shared ConfigMap. Helm deletes the previous generation's
 ConfigMap on the upgrade; a running pod keeps what the kubelet already projected (a deleted
-ConfigMap is not re-projected), so its containers still restart with it. A chart release that
+ConfigMap is not re-projected), so its containers still restart in place with it. A previous
+pod whose sandbox is recreated (a node reboot mid-rollout) cannot set up the volume again and
+does not start; the node's new gateway pod, already there, takes over once its Envoy starts. A chart release that
 changes either file rolls every gateway once (the surge rollout above), netns upstream on or off. Envoy is started with
 `sh /etc/envoy/run-envoy.sh`: the script reads the container's memory limit from its cgroup,
 writes the bootstrap with the overload manager's `max_heap_size_bytes` at 80% of it to
