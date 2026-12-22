@@ -779,6 +779,13 @@ Parameters: the root context.
       # setns (SYS_ADMIN), setfsuid (SETUID), the pod's namespace and the host cgroup namespace (SYS_PTRACE),
       # BPF_PROG_QUERY on its own cgroup (NET_ADMIN), the socket's group (CHOWN).
       add: ["SYS_ADMIN", "SETUID", "SYS_PTRACE", "NET_ADMIN", "CHOWN"]
+    # The same SELinux type as node-agent: setns, bpf and ptrace on enforcing nodes.
+    seLinuxOptions:
+      {{- if .autoscalerMode }}
+      type: "{{`{{ .SELinuxType }}`}}"
+      {{- else }}
+      type: {{ .Values.nodeAgent.seLinuxType }}
+      {{- end }}
   volumeMounts:
     - name: netns-connector-run
       mountPath: {{ include "sandboxGateway.netnsConnectorDir" . }}

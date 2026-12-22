@@ -205,7 +205,7 @@ does a `get` on pods, which the cluster role grants.
 
 ### Upstream from the pod's network namespace
 
-`sandboxGateway.netnsUpstream.enabled` (off by default; with it off nothing renders differently)
+`sandboxGateway.netnsUpstream.enabled` (off by default; it needs `nodeAgent.sandboxPolicy.enabled`)
 makes every upstream connection leave from inside the source pod's network namespace, so
 destinations see the pod's address and the pod's NetworkPolicies apply to what the gateway
 forwards. Envoy holds no capability for it: a `netns-connector` container in node-agent's
@@ -237,14 +237,20 @@ It needs a node-agent image with `netns-connector` and a gateway Envoy image wit
   read-write, the link directory and `/var/run/netns` read-only with `HostToContainer`, the host
   bpffs and `/sys/fs/cgroup` read-only, and an empty directory over
   `/var/run/secrets/kubernetes.io/serviceaccount`, so node-agent's service account token is not
-  mounted in it (it needs no Kubernetes API access; the pod's other containers keep theirs). Its
+  mounted in it (it needs no Kubernetes API access; the pod's other containers keep theirs). That
+  stops a plain read only: the connector runs as root with `SYS_PTRACE` in a host-PID pod (needed
+  for the pods' namespaces), so a compromised connector can still reach node-agent's token, and
+  other processes' files, through `/proc/<pid>/root`; it is as trusted as node-agent itself. It
+  gets node-agent's SELinux type (`nodeAgent.seLinuxType`). Its
   readiness probe (`netns-connector -check`) passes once node-agent's guard is attached to its
   cgroup and pinned. `sandboxGateway.netnsUpstream.connector.resources`
   sets its resources, and its memory limit is required: every upstream socket's kernel buffers
   are charged to the connector, not to Envoy (default 512Mi).
 
-Rendering fails with the stock Envoy image and with a node-agent release tag older than v0.3.488
-(before `netns-connector`); other images are not checked.
+Rendering fails with the stock Envoy image, with a tag of kubescape's node-agent image
+(`quay.io/kubescape/node-agent`) older than v0.3.488 (before `netns-connector`), and without
+`nodeAgent.sandboxPolicy.enabled` (node-agent would never guard the connector); other node-agent
+images, such as downstream builds on their own version line, are not checked.
 
 Rollout: one chart upgrade rolls node-agent (with the connector) and the gateway together, and
 nothing has to order them:

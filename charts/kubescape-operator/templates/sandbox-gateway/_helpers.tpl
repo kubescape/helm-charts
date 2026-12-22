@@ -90,8 +90,12 @@ sandbox-gateway-root-ca
 {{- fail "sandboxGateway.envoy.resources.limits.memory is required (Envoy's heap limit is set from it at start)" }}
 {{- end }}
 {{- $naTag := regexReplaceAll "-.*$" (regexReplaceAll "@.*$" (toString .Values.nodeAgent.image.tag) "") "" }}
-{{- if and (dig "netnsUpstream" "enabled" false $gw) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $naTag) (semverCompare "<0.3.488" $naTag) }}
+{{- /* Only kubescape's node-agent image follows this version line; other builds are not checked. */}}
+{{- if and (dig "netnsUpstream" "enabled" false $gw) (eq (toString .Values.nodeAgent.image.repository) "quay.io/kubescape/node-agent") (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $naTag) (semverCompare "<0.3.488" $naTag) }}
 {{- fail (printf "sandboxGateway.netnsUpstream.enabled requires a node-agent image with netns-connector, newer than v0.3.487 (got nodeAgent.image.tag %s)" (toString .Values.nodeAgent.image.tag)) }}
+{{- end }}
+{{- if and (dig "netnsUpstream" "enabled" false $gw) (not (dig "sandboxPolicy" "enabled" false (default dict .Values.nodeAgent))) }}
+{{- fail "sandboxGateway.netnsUpstream.enabled requires nodeAgent.sandboxPolicy.enabled (node-agent guards the connector only with it)" }}
 {{- end }}
 {{- if and (dig "netnsUpstream" "enabled" false $gw) (not (dig "netnsUpstream" "connector" "resources" "limits" "memory" "" $gw)) }}
 {{- fail "sandboxGateway.netnsUpstream.connector.resources.limits.memory is required (every upstream socket's buffers are charged to the connector)" }}

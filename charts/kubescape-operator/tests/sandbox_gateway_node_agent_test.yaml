@@ -256,6 +256,7 @@ tests:
   template: node-agent/configmap.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
     nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
@@ -277,6 +278,7 @@ tests:
   template: node-agent/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
     nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
@@ -302,6 +304,7 @@ tests:
   set:
     capabilities.sandboxGateway: disable
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
     nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
@@ -317,6 +320,7 @@ tests:
   template: node-agent/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
     nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
@@ -336,6 +340,8 @@ tests:
         capabilities:
           drop: ["ALL"]
           add: ["SYS_ADMIN", "SETUID", "SYS_PTRACE", "NET_ADMIN", "CHOWN"]
+        seLinuxOptions:
+          type: spc_t
   - equal:
       path: spec.template.spec.containers[?(@.name == "netns-connector")].resources.limits.memory
       value: 512Mi
@@ -372,6 +378,7 @@ tests:
   template: node-agent/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
     nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
@@ -396,3 +403,38 @@ tests:
   - equal:
       path: spec.template.spec.automountServiceAccountToken
       value: true
+- it: with netnsUpstream, the connector gets its paths and mounts the host bpffs and cgroupfs read-only
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].args
+      value:
+      - --socket=/run/kubescape-sandbox-connector/connector.sock
+      - --link-dir=/run/kubescape-sandbox/netns
+      - --pin-dir=/sys/fs/bpf/kubescape-sandbox/http
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-bpffs
+        mountPath: /sys/fs/bpf
+        readOnly: true
+        mountPropagation: HostToContainer
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-cgroup
+        mountPath: /sys/fs/cgroup
+        readOnly: true
+- it: with the gateway disabled, node-agent runs no netns connector even with netnsUpstream set
+  template: node-agent/daemonset.yaml
+  set:
+    capabilities.sandboxGateway: disable
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]

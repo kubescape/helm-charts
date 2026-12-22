@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copy of deploy/envoy/run-envoy.sh from kubescape/sandbox-gateway; keep the two in step.
+# Copy of deploy/envoy/run-envoy.sh from kubescape/sandbox-gateway at 12fd70eb530bfd8994d113981626eca1249a4e86; keep the two in step.
 # Starts Envoy with the overload manager's heap limit set from the container's memory limit.
 # Envoy must be started this way: the bootstrap's max_heap_size_bytes is only a placeholder.
 #
