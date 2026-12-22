@@ -35,8 +35,13 @@ spec:
           protocol: TCP
     {{- end }}
     {{- $alertmanagerPorts := list }}
-    {{- range .Values.nodeAgent.config.alertManagerExporterUrls }}
-    {{- $alertmanagerPorts = append $alertmanagerPorts (regexFind "[0-9]+$" (regexFind ":[0-9]+$" .) | default "80" | int) }}
+    {{- $alertmanagerUrls := .Values.nodeAgent.config.alertManagerExporterUrls | default list }}
+    {{- if kindIs "string" $alertmanagerUrls }}
+    {{- /* node-agent splits a plain string at the commas */}}
+    {{- $alertmanagerUrls = splitList "," $alertmanagerUrls }}
+    {{- end }}
+    {{- range $alertmanagerUrls }}
+    {{- $alertmanagerPorts = append $alertmanagerPorts (regexFind "[0-9]+$" (regexFind ":[0-9]+$" .) | default "80" | atoi) }}
     {{- end }}
     {{- with $alertmanagerPorts | uniq }}
     # Alerts to nodeAgent.config.alertManagerExporterUrls. Ports-only, like the
@@ -50,9 +55,9 @@ spec:
     {{- with regexFind ":[0-9]+$" (.Values.nodeAgent.config.syslogExporterURL | default "") }}
     # Alerts to nodeAgent.config.syslogExporterURL. SYSLOG_PROTOCOL can select either protocol.
     - ports:
-        - port: {{ trimPrefix ":" . }}
+        - port: {{ trimPrefix ":" . | atoi }}
           protocol: UDP
-        - port: {{ trimPrefix ":" . }}
+        - port: {{ trimPrefix ":" . | atoi }}
           protocol: TCP
     {{- end }}
     {{- if .Values.configurations.otelUrl }}

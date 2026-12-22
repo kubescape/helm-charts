@@ -65,6 +65,48 @@ tests:
                 protocol: UDP
               - port: 5514
                 protocol: TCP
+  - it: reads exporter ports with a leading zero as decimal
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls:
+        - alertmanager.example.com:09093
+      nodeAgent.config.syslogExporterURL: syslog.logging.svc.cluster.local:05514
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5514
+                protocol: UDP
+              - port: 5514
+                protocol: TCP
+  - it: accepts the Alertmanager exporters as one comma-separated string
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls: alertmanager.example.com:9093,alertmanager-2.example.com:9094
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+              - port: 9094
+                protocol: TCP
   - it: gives node-agent no exporter rule when no exporter is configured
     template: node-agent/networkpolicy.yaml
     set:
