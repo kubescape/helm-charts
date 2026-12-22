@@ -24,8 +24,9 @@ It needs:
   node-agent sets (see "Upgrades that drain"), needs 5.14; on an older kernel node-agent reports
   it and upgrades reset queued connections;
 - tags for the node controller, processor and drain helper images
-  (`sandboxGateway.*.image.tag`); the chart defaults to sandbox-gateway v0.2.0. The handoff
-  (`sandboxGateway.handoffPort`) needs node controller and drain helper images newer than v0.1.0;
+  (`sandboxGateway.*.image.tag`); the chart defaults to sandbox-gateway v0.1.0. The handoff
+  (`sandboxGateway.handoffPort`, off by default) needs node controller and drain helper images
+  newer than v0.1.0, a node-agent newer than v0.3.487 and an operator newer than v0.2.307;
 - a memory limit on the Envoy container (`sandboxGateway.envoy.resources.limits.memory`);
 - for the redirect itself, `nodeAgent.sandboxPolicy.enabled` and a node-agent release that
   reads the `sandboxPolicyGateway*` keys, including `sandboxPolicyGatewayProcessorGID` (an older
@@ -33,7 +34,8 @@ It needs:
 
 Rendering fails with a message naming the setting when the operator, operator image, admission
 controller, certificate strategy, Kubernetes version, image tag (a null tag counts as missing)
-Envoy memory limit or handoff image requirement is not met, when the four ports are not distinct
+Envoy memory limit or handoff image requirement is not met (a tag that is not a plain
+`vX.Y.Z` release is not checked), when the four ports are not distinct
 port numbers, or when
 `sandboxGateway.captureConfig.reportReceiverUrl` is set and is not `https`.
 
@@ -122,19 +124,22 @@ chart leaves the flush interval and idle time at the node controller's defaults 
 
 A plain DaemonSet rollout stops the old pod before the new one listens, which node-agent's
 health gate sees as a gateway outage. The chart rolls with `maxSurge: 1, maxUnavailable: 0`
-and a blue/green handoff between two port pairs: `listenerPort`/`healthPort` (18443, 18444) and
-`handoffPort`/`handoffHealthPort` (18445, 18446).
+and, with `handoffPort` and `handoffHealthPort` set (18445, 18446; off by default until
+releases with the handoff are the chart's defaults), a blue/green handoff between two port
+pairs: `listenerPort`/`healthPort` (18443, 18444) and `handoffPort`/`handoffHealthPort`.
 
 1. The new pod starts beside the old one. Its `handoff-ports` init container (`drainctl color`)
    reads node-agent's `active-port`, the listener port the redirect uses, and takes the other
-   pair, once per pod (`ports.json` in the pod's socket directory). The node controller builds
+   pair, once per pod (`ports.json` in the pod's socket directory, with the pod's UID from the
+   downward API). The node controller builds
    the listeners on that pair (`--ports-file`). No container declares a `containerPort` or
    `hostPort`, or the scheduler would refuse the second pod. Envoy runs with
    `--disable-hot-restart`, whose abstract socket would collide on the host network.
 2. node-agent probes both health ports. Once the new pod has been healthy for the gate's
    `healthyFor` (10 s) and is newer than the old one (its `startedAt` on `/healthz/certs`), and
-   node-agent has its outbound limit on it, node-agent writes the new port into its redirect
-   map, then `active-port`. New connections go to the new pod; open ones stay on the old one.
+   node-agent has its outbound limit on that pod (by its UID), node-agent writes the new port
+   into its redirect map, then `active-port`. New connections go to the new pod; open ones stay
+   on the old one, whose original-destination lookups node-agent keeps answering.
 3. The new pod is Ready (the processor's `drainctl ready`, every 2 s with a 1 s timeout) when its
    own Envoy reports `/ready` and two active listeners over its admin socket, and `active-port`
    names its listener. An HTTP probe of a node port could be answered by the other pod.
@@ -249,8 +254,8 @@ forwards. It needs sandbox-gateway and node-agent images with the netns links
 `run-envoy.sh` always passes `--disable-hot-restart`, so the chart does not pass it again.
 
 Cilium: a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing
-`toEntities: [host]` on the gateway `listenerPort`, since the redirect goes to the node
-address. Sandboxed pods should drop `NET_RAW`: on CNIs without source-IP anti-spoofing, a pod holding it
+`toEntities: [host]` on the gateway `listenerPort`, and on `handoffPort` with the handoff,
+since the redirect goes to the node address on whichever of the two the gateway uses. Sandboxed pods should drop `NET_RAW`: on CNIs without source-IP anti-spoofing, a pod holding it
 could spoof a neighbour's IP and get its network namespace.
 
 ## Operator

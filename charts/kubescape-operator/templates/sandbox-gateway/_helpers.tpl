@@ -105,10 +105,17 @@ sandbox-gateway-root-ca
 {{- fail (printf "sandboxGateway listenerPort, healthPort, handoffPort and handoffHealthPort must differ, got %v" $ports) }}
 {{- end }}
 {{- if include "sandboxGateway.handoff" $ }}
-{{- range $name := list "nodeController" "drainHelper" }}
-{{- $tag := regexReplaceAll "@.*$" (toString (get (get $gw $name) "image").tag) "" }}
-{{- if and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.1.0" $tag) }}
-{{- fail (printf "sandboxGateway.handoffPort needs a sandboxGateway.%s image newer than v0.1.0 (drainctl color, --ports-file), got %s; set handoffPort and handoffHealthPort to 0 for the shared-port upgrade" $name $tag) }}
+{{- /* The newest releases without the handoff: a node-agent that never moves its redirect leaves the new gateway pod
+unready, so every gateway rollout stalls; an operator without gatewayHandoffPort leaves it to mesh sidecars. */}}
+{{- $images := list
+  (list "sandboxGateway.nodeController.image.tag" $gw.nodeController.image.tag "0.1.0" "drainctl color, --ports-file")
+  (list "sandboxGateway.drainHelper.image.tag" $gw.drainHelper.image.tag "0.1.0" "drainctl color, --ports-file")
+  (list "nodeAgent.image.tag" $.Values.nodeAgent.image.tag "0.3.487" "it moves the redirect between the two pairs")
+  (list "operator.image.tag" $.Values.operator.image.tag "0.2.307" "it excludes handoffPort from mesh sidecars") }}
+{{- range $images }}
+{{- $tag := regexReplaceAll "@.*$" (toString (index . 1)) "" }}
+{{- if and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare (printf "<=%s" (index . 2)) $tag) }}
+{{- fail (printf "sandboxGateway.handoffPort needs %s newer than v%s (%s), got %s; set handoffPort and handoffHealthPort to 0 for the shared-port upgrade" (index . 0) (index . 2) (index . 3) $tag) }}
 {{- end }}
 {{- end }}
 {{- end }}

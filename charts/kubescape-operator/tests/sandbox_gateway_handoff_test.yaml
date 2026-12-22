@@ -1,0 +1,83 @@
+suite: Sandbox gateway handoff default and release checks
+templates:
+- sandbox-gateway/daemonset.yaml
+- node-agent/configmap.yaml
+- operator/configmap.yaml
+capabilities:
+  majorVersion: 1
+  minorVersion: 33
+  apiVersions:
+  - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  capabilities.sandboxGateway: enable
+  nodeAgent.sandboxPolicy.enabled: true
+  nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+tests:
+# The chart's own image defaults are releases without the handoff, so it is off and the old shared-port upgrade runs.
+- it: renders the shared-port upgrade by default
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - notExists:
+      path: spec.template.spec.initContainers[?(@.name == "handoff-ports")]
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --ports-file=/run/kubescape-sandbox/ports.json
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready]
+- it: writes no handoff keys for node-agent by default
+  template: node-agent/configmap.yaml
+  asserts:
+  - notMatchRegex:
+      path: data["config.json"]
+      pattern: sandboxPolicyGatewayHandoff
+- it: gives the operator no handoff port by default
+  template: operator/configmap.yaml
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"gatewayHandoffPort": 0\s*\}'
+- it: fails on the handoff with a node-agent release without it
+  template: sandbox-gateway/daemonset.yaml
+  set: &handoff
+    sandboxGateway.handoffPort: 18445
+    sandboxGateway.handoffHealthPort: 18446
+    sandboxGateway.nodeController.image.tag: v0.2.1
+    sandboxGateway.drainHelper.image.tag: v0.2.1
+    operator.image.tag: v0.2.308
+  asserts:
+  - failedTemplate:
+      errorPattern: nodeAgent.image.tag newer than v0.3.487
+- it: fails on the handoff with an operator release without it
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    <<: *handoff
+    nodeAgent.image.tag: v0.3.488
+    operator.image.tag: v0.2.307
+  asserts:
+  - failedTemplate:
+      errorPattern: operator.image.tag newer than v0.2.307
+- it: renders the handoff with newer releases, and gives the color step the pod UID
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    <<: *handoff
+    nodeAgent.image.tag: v0.3.488
+  asserts:
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].env
+      content:
+        name: POD_UID
+        valueFrom:
+          fieldRef:
+            fieldPath: metadata.uid
+- it: does not judge a tag that is not a release
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    <<: *handoff
+    nodeAgent.image.tag: sha-1350abc
+    operator.image.tag: sha-685abc
+  asserts:
+  - hasDocuments:
+      count: 1

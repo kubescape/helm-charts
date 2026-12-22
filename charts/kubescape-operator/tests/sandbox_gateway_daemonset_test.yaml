@@ -14,7 +14,11 @@ set:
   sandboxGateway.nodeController.image.tag: v0.2.1
   sandboxGateway.processor.image.tag: v0.2.1
   sandboxGateway.drainHelper.image.tag: v0.2.1
-  operator.image.tag: v0.2.280
+  # The handoff is off by default; these suites run it, with releases newer than the last ones without it.
+  sandboxGateway.handoffPort: 18445
+  sandboxGateway.handoffHealthPort: 18446
+  nodeAgent.image.tag: v0.3.488
+  operator.image.tag: v0.2.308
 tests:
 - it: renders nothing by default
   set:
@@ -590,7 +594,7 @@ tests:
     sandboxGateway.drainHelper.image.tag: v0.1.0
   asserts:
   - failedTemplate:
-      errorPattern: sandboxGateway.drainHelper image newer than v0.1.0
+      errorPattern: sandboxGateway.drainHelper.image.tag newer than v0.1.0
 - it: accepts v0.1.0 images without the handoff
   template: sandbox-gateway/daemonset.yaml
   set:
@@ -891,6 +895,8 @@ tests:
   template: sandbox-gateway/daemonset.yaml
   set:
     operator.image.tag: v0.2.280@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    sandboxGateway.handoffPort: 0
+    sandboxGateway.handoffHealthPort: 0
   asserts:
   - hasDocuments:
       count: 1
