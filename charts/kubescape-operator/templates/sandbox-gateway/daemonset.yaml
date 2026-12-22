@@ -411,9 +411,17 @@ spec:
           hostPath:
             path: /run/kubescape-sandbox
             type: DirectoryOrCreate
-        # This pod's own sockets, never shared with the other generation.
+        # This pod's own sockets, never shared with the other generation. Without the handoff both pods share
+        # listenerPort, so they share the socket directory too, as before the handoff: the old processor answers the
+        # new Envoy until the new processor listens.
         - name: sock
+          {{- if $handoff }}
           emptyDir: {}
+          {{- else }}
+          hostPath:
+            path: /run/kubescape-sandbox
+            type: DirectoryOrCreate
+          {{- end }}
         # node-agent creates it when the redirect starts; the pod waits for it.
         - name: bpf
           hostPath:

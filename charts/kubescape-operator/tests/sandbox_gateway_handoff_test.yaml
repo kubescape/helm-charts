@@ -44,6 +44,7 @@ tests:
   set: &handoff
     sandboxGateway.handoffPort: 18445
     sandboxGateway.handoffHealthPort: 18446
+    sandboxGateway.trustWebhook.handoffPort: 18445
     sandboxGateway.nodeController.image.tag: v0.2.1
     sandboxGateway.drainHelper.image.tag: v0.2.1
     operator.image.tag: v0.2.308
@@ -100,14 +101,94 @@ tests:
   - equal:
       path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
       value: [/sandbox-gateway-bin/drainctl, ready]
-- it: an unknown tag checks the redirect unless told otherwise
+- it: a drainctl tag the chart cannot read skips the redirect check unless told otherwise
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.drainHelper.image.tag: mirror-v0.2.1
   asserts:
   - equal:
       path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready]
+- it: a v0.1.0 tag with a suffix is v0.1.0
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainHelper.image.tag: v0.1.0-mirror
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready]
+- it: a newer release checks the redirect with the handoff off
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainHelper.image.tag: v0.2.1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
       value: [/sandbox-gateway-bin/drainctl, ready, -active=/run/kubescape-sandbox-node/active-port, -listener-port=18443]
+- it: a drainctl from another repository is not judged by its tag
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainHelper.image.repository: registry.example.com/drainctl
+    sandboxGateway.drainHelper.image.tag: v0.2.1
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready]
+- it: refuses a release candidate of a node-agent without the handoff
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    <<: *handoff
+    nodeAgent.image.tag: v0.3.487-rc1
+  asserts:
+  - failedTemplate:
+      errorPattern: nodeAgent.image.tag newer than v0.3.487
+- it: does not judge a node-agent from another repository
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    <<: *handoff
+    nodeAgent.image.repository: registry.example.com/node-agent
+    nodeAgent.image.tag: v0.3.400
+  asserts:
+  - hasDocuments:
+      count: 1
+- it: refuses the handoff before the webhook excludes its port
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    <<: *handoff
+    nodeAgent.image.tag: v0.3.488
+    sandboxGateway.trustWebhook.handoffPort: 0
+  asserts:
+  - failedTemplate:
+      errorPattern: needs sandboxGateway.trustWebhook.handoffPort set to the same port first
+- it: excludes the handoff port one upgrade before the handoff (step one)
+  template: operator/configmap.yaml
+  set:
+    sandboxGateway.trustWebhook.handoffPort: 18445
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"gatewayHandoffPort": 18445\s*\}'
+- it: shares the socket directory without the handoff, and keeps it private with it
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: sock
+        hostPath:
+          path: /run/kubescape-sandbox
+          type: DirectoryOrCreate
+- it: keeps the socket directory private with the handoff
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    <<: *handoff
+    nodeAgent.image.tag: v0.3.488
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: sock
+        emptyDir: {}
 - it: the redirect check can be forced for a capable build
   template: sandbox-gateway/daemonset.yaml
   set:

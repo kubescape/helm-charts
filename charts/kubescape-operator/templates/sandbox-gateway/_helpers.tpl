@@ -7,15 +7,27 @@
 {{- if and (include "sandboxGateway.enabled" .) (dig "netnsUpstream" "enabled" false .Values.sandboxGateway) }}true{{- end }}
 {{- end }}
 
-{{/* A drainctl that checks the redirect in shared-port mode: drainHelper.checksRedirect when set, else any tag but a
-release up to v0.1.0 (the tag before "@" counts, not a digest). */}}
+{{/* The release version "X.Y.Z" of an image whose version the chart can read, else "": the default repository
+(a mirror or another build has versions of its own), and a tag "vX.Y.Z", with any "-suffix" (a release candidate)
+or "@digest" dropped. Takes (list repository defaultRepository tag). */}}
+{{- define "sandboxGateway.releaseVersion" -}}
+{{- $repo := toString (index . 0) }}
+{{- $tag := regexReplaceAll "@.*$" (toString (index . 2)) "" }}
+{{- if and (eq $repo (index . 1)) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+([-+].*)?$" $tag) }}
+{{- regexFind "[0-9]+\\.[0-9]+\\.[0-9]+" $tag }}
+{{- end }}
+{{- end }}
+
+{{/* A drainctl that checks the redirect in shared-port mode: drainHelper.checksRedirect when set, else a release the
+chart can read that is newer than v0.1.0. A tag it cannot read (a mirror, a dev build) is not assumed to: opt in. */}}
 {{- define "sandboxGateway.drainctlChecksRedirect" -}}
 {{- $set := .Values.sandboxGateway.drainHelper.checksRedirect }}
 {{- if not (kindIs "invalid" $set) }}
 {{- if $set }}true{{- end }}
 {{- else }}
-{{- $tag := regexReplaceAll "@.*$" (toString .Values.sandboxGateway.drainHelper.image.tag) "" }}
-{{- if not (and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.1.0" $tag)) }}true{{- end }}
+{{- $img := .Values.sandboxGateway.drainHelper.image }}
+{{- $v := include "sandboxGateway.releaseVersion" (list $img.repository "quay.io/kubescape/sandbox-gateway-drainctl" $img.tag) }}
+{{- if and $v (semverCompare ">0.1.0" $v) }}true{{- end }}
 {{- end }}
 {{- end }}
 
@@ -120,15 +132,19 @@ sandbox-gateway-root-ca
 {{- /* The newest releases without the handoff: a node-agent that never moves its redirect leaves the new gateway pod
 unready, so every gateway rollout stalls; an operator without gatewayHandoffPort leaves it to mesh sidecars. */}}
 {{- $images := list
-  (list "sandboxGateway.nodeController.image.tag" $gw.nodeController.image.tag "0.1.0" "drainctl color, --ports-file")
-  (list "sandboxGateway.drainHelper.image.tag" $gw.drainHelper.image.tag "0.1.0" "drainctl color, --ports-file")
-  (list "nodeAgent.image.tag" $.Values.nodeAgent.image.tag "0.3.487" "it moves the redirect between the two pairs")
-  (list "operator.image.tag" $.Values.operator.image.tag "0.2.307" "it excludes handoffPort from mesh sidecars") }}
+  (list "sandboxGateway.nodeController.image.tag" $gw.nodeController.image "quay.io/kubescape/sandbox-gateway-node-controller" "0.1.0" "drainctl color, --ports-file")
+  (list "sandboxGateway.drainHelper.image.tag" $gw.drainHelper.image "quay.io/kubescape/sandbox-gateway-drainctl" "0.1.0" "drainctl color, --ports-file")
+  (list "nodeAgent.image.tag" $.Values.nodeAgent.image "quay.io/kubescape/node-agent" "0.3.487" "it moves the redirect between the two pairs")
+  (list "operator.image.tag" $.Values.operator.image "quay.io/kubescape/operator" "0.2.307" "it excludes handoffPort from mesh sidecars") }}
 {{- range $images }}
-{{- $tag := regexReplaceAll "@.*$" (toString (index . 1)) "" }}
-{{- if and (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare (printf "<=%s" (index . 2)) $tag) }}
-{{- fail (printf "sandboxGateway.handoffPort needs %s newer than v%s (%s), got %s; set handoffPort and handoffHealthPort to 0 for the shared-port upgrade" (index . 0) (index . 2) (index . 3) $tag) }}
+{{- $img := index . 1 }}
+{{- $v := include "sandboxGateway.releaseVersion" (list $img.repository (index . 2) $img.tag) }}
+{{- if and $v (semverCompare (printf "<=%s" (index . 3)) $v) }}
+{{- fail (printf "sandboxGateway.handoffPort needs %s newer than v%s (%s), got %s; set handoffPort and handoffHealthPort to 0 for the shared-port upgrade" (index . 0) (index . 3) (index . 4) (toString $img.tag)) }}
 {{- end }}
+{{- end }}
+{{- if ne (int $gw.trustWebhook.handoffPort) (int $gw.handoffPort) }}
+{{- fail (printf "sandboxGateway.handoffPort %v needs sandboxGateway.trustWebhook.handoffPort set to the same port first: set it one upgrade before the handoff, and recreate meshed sandboxed pods, so their sidecars never capture the handoff port" $gw.handoffPort) }}
 {{- end }}
 {{- end }}
 {{- if lt (int $gw.drainSeconds) 1 }}

@@ -49,9 +49,10 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
 | `node-controller` | 65532 | Listeners, a leaf certificate for each SNI, the node's intermediate from the operator, the capture config download, the node's `SandboxGatewayNodeStatus` |
 | `processor` | 65532 | Envoy's external processor; opens node-agent's `conns` and `bindings` maps read-only |
 
-- `/run/kubescape-sandbox` in the pod is a pod-private emptyDir with the sockets of Envoy, the
-  node controller and the processor, so two pod generations never share or remove each other's
-  sockets. The `dirs` init container makes it owner 65532, group 101, mode 0750. The node
+- `/run/kubescape-sandbox` in the pod holds the sockets of Envoy, the node controller and the
+  processor. With the handoff it is a pod-private emptyDir, so two pod generations never share or
+  remove each other's sockets; without it, it is the hostPath both generations share on
+  `listenerPort` (see "Upgrades that drain"). The `dirs` init container makes it owner 65532, group 101, mode 0750. The node
   controller and the processor run with `SANDBOX_GATEWAY_SOCKET_GID=101` and
   `supplementalGroups: [101]`, so their sockets (0660) are Envoy's group.
 - node-agent's directory, the hostPath `/run/kubescape-sandbox` (`DirectoryOrCreate`), is
@@ -161,36 +162,52 @@ namespace each time its redirect starts, so connections queued on the old Envoy'
 to the new one instead of being reset. A kernel without the key (before 5.14) is reported by
 node-agent.
 
-Turning the handoff on or off is a rollout of its own, in either order of the gateway and
-node-agent DaemonSets:
+Turning the handoff on or off takes two upgrades each, with node-agent, operator, node controller
+and drain helper images that carry the handoff throughout:
 
-- **On.** If node-agent rolls first, it writes `active-port` and the next gateway pod takes the
-  other pair: a handoff. If the gateway rolls first, there is no `active-port` yet, so the new pod
-  takes pair A beside the old one and is Ready on Envoy alone: that first rollout is the
-  shared-port upgrade above (node-agent, still in shared mode, has set `tcp_migrate_req`), and the
-  next one is a handoff.
-- **Off.** A shared-port pod's readiness also runs `drainctl ready -active ... -listener-port
+- **On, step one:** set `sandboxGateway.trustWebhook.handoffPort` to the handoff port (18445) and
+  recreate the meshed sandboxed pods (a rollout restart of their owners; a container restart does
+  not run admission again), so every sidecar excludes the port before the redirect can move there.
+  Rendering refuses the handoff until this value equals `handoffPort`.
+- **On, step two:** set `handoffPort` and `handoffHealthPort` (18445, 18446). If node-agent rolls
+  first, it writes `active-port` and the next gateway pod takes the other pair: a handoff. If the
+  gateway rolls first, there is no `active-port` yet, so the new pod takes pair A beside the old one
+  and is Ready on Envoy alone: that rollout is still the shared-port upgrade (node-agent, still in
+  shared mode, has set `tcp_migrate_req`), and the next one is a handoff.
+- **Off, step one:** set `handoffPort` and `handoffHealthPort` to 0. Keep the images, keep
+  `trustWebhook.handoffPort`, and with node-agent egress rules (`createEgressRules`) set
+  `sandboxGateway.drainingHealthPort` to the old `handoffHealthPort`, which node-agent keeps
+  probing. A shared-port pod's readiness also runs `drainctl ready -active ... -listener-port
   <listenerPort>`: it is not Ready while `active-port` names another port. If the redirect is on
   `handoffPort` when the gateway rolls, the new pod on `listenerPort` stays unready and the old
   one keeps serving. node-agent started with the handoff off keeps the redirect on the port its
   pinned map holds, probes that pod on the health port it kept, and moves the redirect back to
   `listenerPort` once the new pod is healthy and a refresh lists it, by the UID its node
   controller reports (`POD_UID`), with its outbound limit attached. Then it writes `active-port`
-  and the new pod turns Ready. With no `active-port`, the pod is Ready, as before.
+  and the new pod turns Ready.
+- **Off, step two:** only once every node's redirect is back on `listenerPort` (every gateway pod
+  Ready on it), clear `trustWebhook.handoffPort` and `drainingHealthPort`, and change images if
+  you need to. Do not do this in the same upgrade as step one, and do not `helm rollback` across
+  the handoff while a node still redirects to `handoffPort`: a node-agent without the handoff
+  writes `listenerPort` to its map at once, so the pod still on `handoffPort` gets no new
+  connections, and it never removes `active-port`, so a new drainctl keeps the new pod unready.
+  A v0.1.0 drainctl skips the redirect check, and a v0.1.0 node controller reports no UID, so
+  node-agent never moves back.
 
-  Keep the node controller and drain helper images newer than v0.1.0 through this rollout, until
-  every node's redirect is back on `listenerPort`: a v0.1.0 drainctl skips the redirect check, so
-  the new pod turns Ready early, and a v0.1.0 node controller reports no UID, so node-agent never
-  moves back. Only then may the images go back to v0.1.0. The check runs with any drain helper tag
-  but a release up to v0.1.0; `sandboxGateway.drainHelper.checksRedirect` overrides that (false for
-  a mirror that retags v0.1.0, true to force it). With node-agent egress rules
-  (`createEgressRules`), set `sandboxGateway.drainingHealthPort` to the old `handoffHealthPort`
-  for the same rollout: node-agent keeps probing it until the redirect is back.
+The shared-port readiness check runs with a drain helper whose version the chart can read and is
+newer than v0.1.0 (the default repository and a `vX.Y.Z` tag, a `-suffix` or `@sha256:` digest
+dropped). For a tag it cannot read (a mirror, a dev build) it is off unless
+`sandboxGateway.drainHelper.checksRedirect` is true; false turns it off for any tag.
 
-The handoff's release checks judge the tag before any `@sha256:<digest>` (`vX.Y.Z@sha256:...`
-is checked as `vX.Y.Z`; pin a digest only to a build of that version), and only tags of the form
-`vX.Y.Z`. Any other `nodeAgent.image.tag` or `operator.image.tag` (a dev build) must come from a
-build with the handoff (node-agent
+Without the handoff, both gateway pods share `listenerPort`, and they share the socket directory
+too (the hostPath `/run/kubescape-sandbox`, as before the handoff): the old processor answers the
+new Envoy until the new processor listens. With the handoff each pod's sockets are its own.
+
+The handoff's release checks judge only images from the default repositories with a tag of the
+form `vX.Y.Z`, read without a `-suffix` (`v0.3.487-rc1` is v0.3.487) and before any
+`@sha256:<digest>` (pin a digest only to a build of that version). Any other `nodeAgent.image` or
+`operator.image` (a dev build, a mirror, another repository) must come from a build with the
+handoff (node-agent
 moves the redirect between the pairs, the operator excludes `handoffPort` from mesh sidecars). A
 node-agent build without it leaves the new gateway pod unready, so a surge rollout stalls rather
 than dropping traffic.

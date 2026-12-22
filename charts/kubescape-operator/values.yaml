@@ -938,7 +938,7 @@ sandboxGateway:
   # redirect to it once it is healthy; only then is it Ready and the old pod drains. Off by default (both 0: the
   # shared-port upgrade, where node-agent sets net.ipv4.tcp_migrate_req on the node) until node-agent, sandbox-gateway
   # (node controller, drainctl) and operator releases with the handoff are the defaults; rendering fails with a tag known
-  # to lack it. To turn it on: 18445 and 18446. handoffPort is also excluded from mesh sidecars.
+  # to lack it. To turn it on: 18445 and 18446, after trustWebhook.handoffPort (one upgrade before; see the docs).
   handoffPort: 0
   handoffHealthPort: 0
   # While turning the handoff off with node-agent egress rules: the old handoffHealthPort, which node-agent keeps
@@ -1087,6 +1087,11 @@ sandboxGateway:
     initImage: ""
     # Image of the Chromium NSS init container; empty: none.
     nssInitImage: ""
+    # The handoff listener the webhook excludes from mesh sidecars (0: none). Set it to handoffPort one upgrade before
+    # turning the handoff on, and recreate meshed sandboxed pods (a container restart does not run admission again);
+    # clear it one upgrade after turning the handoff off, once every node is back on listenerPort. With the handoff on
+    # it must equal handoffPort.
+    handoffPort: 0
 
 nodeAgent:
   # Sandbox policy (node-agent enforcement: exec, and the privilege, network
