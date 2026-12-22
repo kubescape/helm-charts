@@ -991,6 +991,8 @@ sandboxGateway:
   # Envoy holds no capability: a netns-connector container in node-agent's DaemonSet (node-agent's image) opens each upstream socket in the pod's
   # namespace, only for a live redirected connection and only to its original destination, and hands it to Envoy over a root-owned socket
   # (/run/kubescape-sandbox-connector). node-agent writes the links (/run/kubescape-sandbox/netns) and guards the connector's cgroup.
+  # A new gateway pod's Envoy starts only once its node's connector serves, so a rollout keeps the previous gateway until then; while the connector
+  # restarts with node-agent, new netns connections fail closed (never direct, never from the node's address) for up to node-agent's 2-minute grace.
   # Needs a node-agent image with netns-connector and a gateway Envoy image with the netns shim. Rendering fails only for stock envoyproxy/envoy and for a node-agent release tag older than v0.3.488; other images are not checked.
   # Only symlink links work (containerd, CRI-O: named netns); node-agent's bind-mount fallback for runtimes without named netns needs Bidirectional propagation, which the chart does not set, and fails closed.
   # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort. Sandboxed pods should drop NET_RAW: on CNIs without source-IP anti-spoofing, a pod holding it could spoof a neighbour's IP and get its network namespace.

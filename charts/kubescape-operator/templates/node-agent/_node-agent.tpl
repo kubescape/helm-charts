@@ -468,6 +468,10 @@ Parameters:
   hostPath:
     path: /sys/fs/cgroup
     type: Directory
+# Mounted over the service account token's path in the connector, which needs no Kubernetes API access.
+- name: netns-connector-no-token
+  emptyDir:
+    sizeLimit: 1Mi
 {{- end }}
 {{- include "fenceSelector.volumes" . }}
 {{- if .Values.nodeAgent.volumes }}
@@ -792,5 +796,9 @@ Parameters: the root context.
       mountPropagation: HostToContainer
     - name: netns-connector-cgroup
       mountPath: /sys/fs/cgroup
+      readOnly: true
+    # Keeps node-agent's service account token out: the API server does not inject it over a mount here.
+    - name: netns-connector-no-token
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
       readOnly: true
 {{- end -}}

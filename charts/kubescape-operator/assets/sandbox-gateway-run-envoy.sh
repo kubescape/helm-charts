@@ -16,6 +16,8 @@
 #   NETNS_SHIM_CONNECTOR  the connector's socket (default
 #                         /run/kubescape-sandbox-connector/connector.sock)
 #   NETNS_SHIM_PREFIX     the node controller's -netns-link-dir (default /run/kubescape-sandbox/netns)
+#   NETNS_CONNECTOR_CHECK the command that checks the connector serves (default netns-connector-check);
+#                         Envoy starts only once it exits 0
 #
 # With neither a memory limit nor ENVOY_MAX_HEAP_BYTES, Envoy does not start. Arguments are
 # passed to Envoy. Hot restart is off: on the host network its socket would clash with
@@ -84,8 +86,20 @@ if [ "$netns" = true ]; then
     echo "run-envoy: netns upstream needs the shim, and $shim is missing" >&2
     exit 1
   fi
-  export LD_PRELOAD="$shim"
   export NETNS_SHIM_CONNECTOR="${NETNS_SHIM_CONNECTOR:-/run/kubescape-sandbox-connector/connector.sock}"
   export NETNS_SHIM_PREFIX="${NETNS_SHIM_PREFIX:-/run/kubescape-sandbox/netns}"
+  # Envoy listens only once the node's connector serves: until then the pod is not ready, and a
+  # rollout keeps the previous gateway serving.
+  check=${NETNS_CONNECTOR_CHECK:-netns-connector-check}
+  waited=0
+  until why=$("$check" "$NETNS_SHIM_CONNECTOR" 2>&1); do
+    if [ $((waited % 30)) -eq 0 ]; then
+      echo "run-envoy: waiting for node-agent's netns connector: $why" >&2
+    fi
+    waited=$((waited + 1))
+    sleep 1
+  done
+  echo "run-envoy: the netns connector serves (waited ${waited}s)" >&2
+  export LD_PRELOAD="$shim"
 fi
 exec "${ENVOY_BIN:-envoy}" -c "$out" --disable-hot-restart "$@"

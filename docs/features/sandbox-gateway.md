@@ -229,8 +229,11 @@ It needs a node-agent image with `netns-connector` and a gateway Envoy image wit
   (`BPF_PROG_QUERY` on its own cgroup) and `CHOWN` (the socket's group 101);
   `allowPrivilegeEscalation: false` and a read-only root. Mounts: the socket directory
   read-write, the link directory and `/var/run/netns` read-only with `HostToContainer`, the host
-  bpffs and `/sys/fs/cgroup` read-only. Its readiness probe (`netns-connector -check`) passes once
-  node-agent's guard is attached to its cgroup. `sandboxGateway.netnsUpstream.connector.resources`
+  bpffs and `/sys/fs/cgroup` read-only, and an empty directory over
+  `/var/run/secrets/kubernetes.io/serviceaccount`, so node-agent's service account token is not
+  mounted in it (it needs no Kubernetes API access; the pod's other containers keep theirs). Its
+  readiness probe (`netns-connector -check`) passes once node-agent's guard is attached to its
+  cgroup and pinned. `sandboxGateway.netnsUpstream.connector.resources`
   sets its resources, and its memory limit is required: every upstream socket's kernel buffers
   are charged to the connector, not to Envoy (default 512Mi).
 
@@ -238,11 +241,23 @@ Rendering fails with the stock Envoy image and with a node-agent release tag old
 (before `netns-connector`); other images are not checked.
 
 Rollout: one chart upgrade rolls node-agent (with the connector) and the gateway together, and
-nothing orders them. The gateway pod's own readiness does not include the connector; node-agent's
-gate does: until a node's connector runs and its guard is attached, node-agent counts that node's
-gateway as down, so `allow` pods go direct and `deny` pods fail, and the gateway's netns
-connections fail closed (never from the node's address). Once the connector is guarded the gate
-recovers as after any outage.
+nothing has to order them:
+
+- Turning it on: a new gateway pod's Envoy starts only once its node's connector serves
+  (`run-envoy.sh` waits on `netns-connector-check`, which asks the connector over its socket), so
+  the pod is not ready before, and the surge rollout (`maxSurge: 1`, `maxUnavailable: 0`) keeps
+  the previous gateway serving until then. node-agent counts the gateway up while the connector
+  comes up (a 2-minute grace), so nothing goes direct during the switch.
+- node-agent replaced later (its DaemonSet has no surge): the connector restarts with it. For those
+  seconds the gateway's new netns connections fail closed, never from the node's address and never
+  direct; established ones keep their sockets. node-agent keeps counting the gateway up for the
+  same grace.
+- A connector that stays missing or unguarded past the grace counts the node's gateway as down,
+  and the policy's `onUnavailable` applies as for any gateway outage (`allow` pods go direct,
+  `deny` pods fail). With `maxSurge: 0` (the escape hatch) a node has no gateway while the new
+  pod waits for the connector.
+- Turning it off: the new gateway pod needs no connector and is ready at once; the previous one's
+  netns connections opened after its node's connector is gone fail closed while it drains.
 
 `run-envoy.sh` always passes `--disable-hot-restart`, so the chart does not pass it again.
 

@@ -368,3 +368,31 @@ tests:
         hostPath:
           path: /run/kubescape-sandbox-connector
           type: DirectoryOrCreate
+- it: with netnsUpstream, the netns connector gets no service account token, node-agent keeps its own
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-no-token
+        mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+        readOnly: true
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: netns-connector-no-token
+        emptyDir:
+          sizeLimit: 1Mi
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+      content:
+        name: netns-connector-no-token
+        mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+        readOnly: true
+  - equal:
+      path: spec.template.spec.automountServiceAccountToken
+      value: true
