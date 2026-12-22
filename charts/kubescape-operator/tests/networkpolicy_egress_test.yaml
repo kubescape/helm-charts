@@ -36,6 +36,46 @@ tests:
     asserts:
       - notMatchRegexRaw:
           pattern: synchronizer
+  - it: lets node-agent reach the configured Alertmanager and syslog exporters
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls:
+        - alertmanager-operated.monitoring.svc.cluster.local:9093
+        - alertmanager-main.monitoring.svc.cluster.local:9093
+        - alertmanager.example.com
+      nodeAgent.config.syslogExporterURL: syslog.logging.svc.cluster.local:5514
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+              - port: 80
+                protocol: TCP
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5514
+                protocol: UDP
+              - port: 5514
+                protocol: TCP
+  - it: gives node-agent no exporter rule when no exporter is configured
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
   - it: lets kubevuln reach the API server like every other component
     template: kubevuln/networkpolicy.yaml
     set:

@@ -34,6 +34,27 @@ spec:
         - port: {{ .Values.sandboxGateway.healthPort }}
           protocol: TCP
     {{- end }}
+    {{- $alertmanagerPorts := list }}
+    {{- range .Values.nodeAgent.config.alertManagerExporterUrls }}
+    {{- $alertmanagerPorts = append $alertmanagerPorts (regexFind "[0-9]+$" (regexFind ":[0-9]+$" .) | default "80" | int) }}
+    {{- end }}
+    {{- with $alertmanagerPorts | uniq }}
+    # Alerts to nodeAgent.config.alertManagerExporterUrls. Ports-only, like the
+    # OTLP rule below: Alertmanager usually runs in another namespace.
+    - ports:
+        {{- range . }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- with regexFind ":[0-9]+$" (.Values.nodeAgent.config.syslogExporterURL | default "") }}
+    # Alerts to nodeAgent.config.syslogExporterURL. SYSLOG_PROTOCOL can select either protocol.
+    - ports:
+        - port: {{ trimPrefix ":" . }}
+          protocol: UDP
+        - port: {{ trimPrefix ":" . }}
+          protocol: TCP
+    {{- end }}
     {{- if .Values.configurations.otelUrl }}
     # OTLP export to configurations.otelUrl (gRPC 4317 / HTTP 4318). Ports-only
     # because otelUrl is an arbitrary host (often cross-namespace or external),
