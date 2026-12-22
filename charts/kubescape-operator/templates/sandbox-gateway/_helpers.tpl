@@ -94,6 +94,9 @@ sandbox-gateway-root-ca
 {{- if and (dig "netnsUpstream" "enabled" false $gw) (eq (toString .Values.nodeAgent.image.repository) "quay.io/kubescape/node-agent") (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $naTag) (semverCompare "<0.3.488" $naTag) }}
 {{- fail (printf "sandboxGateway.netnsUpstream.enabled requires a node-agent image with netns-connector, newer than v0.3.487 (got nodeAgent.image.tag %s)" (toString .Values.nodeAgent.image.tag)) }}
 {{- end }}
+{{- if and (dig "netnsUpstream" "enabled" false $gw) (not (fromYaml (include "components" .)).nodeAgent.enabled) }}
+{{- fail "sandboxGateway.netnsUpstream.enabled requires node-agent, which runs the connector: enable one of the capabilities that deploy it (relevancy, runtimeObservability, networkPolicyService, runtimeDetection, malwareDetection, nodeProfileService, seccompProfileService, sandboxSeccomp)" }}
+{{- end }}
 {{- if and (dig "netnsUpstream" "enabled" false $gw) (not (dig "sandboxPolicy" "enabled" false (default dict .Values.nodeAgent))) }}
 {{- fail "sandboxGateway.netnsUpstream.enabled requires nodeAgent.sandboxPolicy.enabled (node-agent guards the connector only with it)" }}
 {{- end }}

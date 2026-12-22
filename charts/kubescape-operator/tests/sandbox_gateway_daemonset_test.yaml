@@ -1061,3 +1061,21 @@ tests:
   asserts:
   - failedTemplate:
       errorPattern: requires nodeAgent.sandboxPolicy.enabled
+- it: netnsUpstream refuses to render when no capability deploys node-agent (nothing would run the connector)
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.relevancy: disable
+    capabilities.runtimeObservability: disable
+    capabilities.networkPolicyService: disable
+    capabilities.runtimeDetection: disable
+    capabilities.malwareDetection: disable
+    capabilities.nodeProfileService: disable
+    capabilities.seccompProfileService: disable
+    capabilities.sandboxSeccomp: disable
+  asserts:
+  - failedTemplate:
+      errorPattern: requires node-agent, which runs the connector
