@@ -170,16 +170,27 @@ node-agent DaemonSets:
   shared-port upgrade above (node-agent, still in shared mode, has set `tcp_migrate_req`), and the
   next one is a handoff.
 - **Off.** A shared-port pod's readiness also runs `drainctl ready -active ... -listener-port
-  <listenerPort>` (any drainctl but a release up to v0.1.0): it is not Ready while `active-port`
-  names another port. If the redirect is on `handoffPort` when the gateway rolls, the new pod on
-  `listenerPort` stays unready and the old one keeps serving. node-agent started with the handoff
-  off keeps the redirect on the port its pinned map holds, probes that pod on the health port it
-  kept, and moves the redirect back to `listenerPort` once that pod is healthy and limited.
-  Then it writes `active-port` and the new pod turns Ready. With no `active-port`, the pod is
-  Ready, as before.
+  <listenerPort>`: it is not Ready while `active-port` names another port. If the redirect is on
+  `handoffPort` when the gateway rolls, the new pod on `listenerPort` stays unready and the old
+  one keeps serving. node-agent started with the handoff off keeps the redirect on the port its
+  pinned map holds, probes that pod on the health port it kept, and moves the redirect back to
+  `listenerPort` once the new pod is healthy and a refresh lists it, by the UID its node
+  controller reports (`POD_UID`), with its outbound limit attached. Then it writes `active-port`
+  and the new pod turns Ready. With no `active-port`, the pod is Ready, as before.
 
-The handoff's release checks judge only tags of the form `vX.Y.Z`. A dev or digest-only
-`nodeAgent.image.tag` or `operator.image.tag` must come from a build with the handoff (node-agent
+  Keep the node controller and drain helper images newer than v0.1.0 through this rollout, until
+  every node's redirect is back on `listenerPort`: a v0.1.0 drainctl skips the redirect check, so
+  the new pod turns Ready early, and a v0.1.0 node controller reports no UID, so node-agent never
+  moves back. Only then may the images go back to v0.1.0. The check runs with any drain helper tag
+  but a release up to v0.1.0; `sandboxGateway.drainHelper.checksRedirect` overrides that (false for
+  a mirror that retags v0.1.0, true to force it). With node-agent egress rules
+  (`createEgressRules`), set `sandboxGateway.drainingHealthPort` to the old `handoffHealthPort`
+  for the same rollout: node-agent keeps probing it until the redirect is back.
+
+The handoff's release checks judge the tag before any `@sha256:<digest>` (`vX.Y.Z@sha256:...`
+is checked as `vX.Y.Z`; pin a digest only to a build of that version), and only tags of the form
+`vX.Y.Z`. Any other `nodeAgent.image.tag` or `operator.image.tag` (a dev build) must come from a
+build with the handoff (node-agent
 moves the redirect between the pairs, the operator excludes `handoffPort` from mesh sidecars). A
 node-agent build without it leaves the new gateway pod unready, so a surge rollout stalls rather
 than dropping traffic.

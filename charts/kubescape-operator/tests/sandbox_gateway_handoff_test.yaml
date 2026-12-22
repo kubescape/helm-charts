@@ -81,3 +81,39 @@ tests:
   asserts:
   - hasDocuments:
       count: 1
+- it: gives the node controller its pod UID in either mode
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].env
+      content:
+        name: POD_UID
+        valueFrom:
+          fieldRef:
+            fieldPath: metadata.uid
+- it: a mirror that retags v0.1.0 turns the redirect check off
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainHelper.image.tag: mirror-v0.1.0
+    sandboxGateway.drainHelper.checksRedirect: false
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready]
+- it: an unknown tag checks the redirect unless told otherwise
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainHelper.image.tag: mirror-v0.2.1
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready, -active=/run/kubescape-sandbox-node/active-port, -listener-port=18443]
+- it: the redirect check can be forced for a capable build
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainHelper.image.tag: v0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    sandboxGateway.drainHelper.checksRedirect: true
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready, -active=/run/kubescape-sandbox-node/active-port, -listener-port=18443]

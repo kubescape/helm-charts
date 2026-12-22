@@ -190,6 +190,23 @@ tests:
         ports:
         - port: 18444
           protocol: TCP
+- it: keeps probing the old handoff health port while turning the handoff off
+  template: node-agent/networkpolicy.yaml
+  set:
+    global.networkPolicy.enabled: true
+    global.networkPolicy.createEgressRules: true
+    sandboxGateway.handoffPort: 0
+    sandboxGateway.handoffHealthPort: 0
+    sandboxGateway.drainingHealthPort: 18446
+  asserts:
+  - contains:
+      path: spec.egress
+      content:
+        ports:
+        - port: 18444
+          protocol: TCP
+        - port: 18446
+          protocol: TCP
 - it: has no health port rule when the gateway is disabled
   template: node-agent/networkpolicy.yaml
   set:

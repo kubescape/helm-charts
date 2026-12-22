@@ -941,6 +941,9 @@ sandboxGateway:
   # to lack it. To turn it on: 18445 and 18446. handoffPort is also excluded from mesh sidecars.
   handoffPort: 0
   handoffHealthPort: 0
+  # While turning the handoff off with node-agent egress rules: the old handoffHealthPort, which node-agent keeps
+  # probing until the redirect is back on listenerPort (0: none). Clear it once every node has moved back.
+  drainingHealthPort: 0
 
   # Longest call kept across an upgrade: Envoy drains this long before it exits.
   drainSeconds: 30
@@ -1050,8 +1053,12 @@ sandboxGateway:
   drainHelper:
     image:
       repository: quay.io/kubescape/sandbox-gateway-drainctl
+      # The tag before "@" is the version the chart checks; pin a digest only to a build of that version.
       tag: v0.1.0
       pullPolicy: IfNotPresent
+    # Whether this drainctl takes -active and -listener-port for the shared-port readiness check (turning the handoff
+    # off). Unset: any tag but a release up to v0.1.0. Set false for a mirror that retags v0.1.0, true to force it.
+    checksRedirect: null
 
   # Resources of the dirs and drain-helper init containers.
   initContainers:
