@@ -1,0 +1,64 @@
+suite: egress to registries on other ports than 443
+templates:
+  - kubevuln/networkpolicy.yaml
+  - operator/networkpolicy.yaml
+set:
+  unittest: true
+  clusterName: kind-kind
+  global.networkPolicy.enabled: true
+  global.networkPolicy.createEgressRules: true
+tests:
+  - it: opens the ports of the configured private registries once
+    set:
+      imageScanning.privateRegistries.credentials:
+        - registry: registry.corp:5000
+        - registry: https://other.corp:5000/v2/
+        - registry: harbor.corp:08443
+        - registry: plain.corp
+          insecure: true
+        - registry: quay.io
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5000
+                protocol: TCP
+              - port: 80
+                protocol: TCP
+              - port: 8443
+                protocol: TCP
+  - it: adds no rule for registries on 443
+    set:
+      imageScanning.privateRegistries.credentials:
+        - registry: quay.io
+        - registry: https://registry.corp:443
+      kubevuln.config.proxyRegistryMap:
+        docker.io: mirror.corp
+      kubevuln.config.grypeDbListingURL: https://grype.corp/listing.json
+    asserts:
+      - notMatchRegexRaw:
+          pattern: with another port
+  - it: opens the ports of the mirrors and the Grype listing for kubevuln
+    template: kubevuln/networkpolicy.yaml
+    set:
+      kubevuln.config.proxyRegistryMap:
+        docker.io: mirror.corp:5001
+      kubevuln.config.grypeDbListingURL: http://grype.corp/listing.json
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5001
+                protocol: TCP
+              - port: 80
+                protocol: TCP
+  - it: keeps the mirror and Grype ports closed for the operator
+    template: operator/networkpolicy.yaml
+    set:
+      kubevuln.config.proxyRegistryMap:
+        docker.io: mirror.corp:5001
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "5001"

@@ -157,6 +157,11 @@ nothing; set `apiServerPort` to your API server's endpoint port
 (`kubectl get endpointslice kubernetes -n default`) in that case. The identity running Helm needs
 `get` on EndpointSlices in the `default` namespace, otherwise the lookup fails the install.
 
+Registries on another port than 443 are allowed when the chart values name them: kubevuln and the
+operator get the ports of `imageScanning.privateRegistries.credentials` (80 for `insecure: true`
+without a port), and kubevuln also those of `kubevuln.config.proxyRegistryMap` and
+`kubevuln.config.grypeDbListingURL`. Any other registry needs a policy of your own.
+
 Leave `apiServerIP` empty on Cilium (including GKE Dataplane V2) when kube-apiserver runs on the
 cluster's own nodes: Cilium does not match node addresses with `ipBlock`, so pinning the IP would
 block egress to the API server.
