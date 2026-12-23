@@ -121,7 +121,9 @@ and `orig_dst_netns` speak the client's protocol upstream, so gRPC over h2c stay
 its `grpc-status` trailer. `orig_dst_tls_h1` and `orig_dst_tls_netns_h1` are the TLS clusters with
 HTTP/1.1 only: the node controller sends WebSocket upgrades on the TLS chains there, since an
 upgrade over h2 fails with a 502 against servers without extended CONNECT. A node controller that
-routes upgrades to them needs this bootstrap; with an older one, those upgrades get a 503.
+routes upgrades to them needs this bootstrap; with an older one, those upgrades get a 503. An
+older node controller leaves the new clusters unused, so TLS upgrades to an h2 server still get
+the 502 until the node controller image is updated too; the h2c fix needs only the bootstrap.
 
 ### Upgrades that drain
 
