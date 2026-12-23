@@ -721,7 +721,7 @@ tests:
       - failedTemplate:
           errorMessage: configure sandboxPolicyStartGateExemptionAnnotation through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation
 
-  - it: enables without an image or control root with a private node-agent build
+  - it: enables without an image or control root with a privateBuild node-agent
     template: node-agent/configmap.yaml
     capabilities:
       apiVersions:
@@ -732,6 +732,7 @@ tests:
       nodeAgent.sandboxPolicy.enabled: true
       nodeAgent.image.repository: quay.io/armosec/node-agent
       nodeAgent.image.tag: v0.0.676
+      nodeAgent.sandboxPolicy.privateBuild: true
     asserts:
       - matchRegex:
           path: data["config.json"]
@@ -749,6 +750,34 @@ tests:
       clusterName: kind-kind
       nodeAgent.sandboxPolicy.enabled: true
       nodeAgent.image.repository: quay.io/kubescape/node-agent
+      nodeAgent.image.tag: v0.3.380
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.image is required with node-agent v0.3.380 (releases before v0.3.389 refuse to start without sandboxPolicyImage)"
+
+  - it: refuses a private-repository tag below v0.3.389 without privateBuild
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.image.repository: quay.io/armosec/node-agent
+      nodeAgent.image.tag: v0.0.676
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.image is required with node-agent v0.0.676 (releases before v0.3.389 refuse to start without sandboxPolicyImage)"
+
+  - it: refuses a mirror of a release before v0.3.389 without an image
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.image.repository: registry.example/node-agent
       nodeAgent.image.tag: v0.3.380
     asserts:
       - failedTemplate:
