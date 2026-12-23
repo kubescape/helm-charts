@@ -932,6 +932,43 @@ tests:
   - notContains:
       path: spec.template.spec.containers[?(@.name == "envoy")].args
       content: --disable-hot-restart
+- it: runs every container on RuntimeDefault without netnsUpstream
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.securityContext.seccompProfile
+      value:
+        type: RuntimeDefault
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.seccompProfile
+- it: with netnsUpstream, every container runs on node-agent's native-only seccomp profiles
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - equal:
+      path: spec.template.spec.securityContext.seccompProfile
+      value:
+        type: Localhost
+        localhostProfile: kubescape.io/sandbox-gateway.json
+  # BPF stays in the processor's bounding set: its profile allows bpf(2).
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.seccompProfile
+      value:
+        type: Localhost
+        localhostProfile: kubescape.io/sandbox-gateway-bpf.json
+  # The others keep the pod's.
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext.seccompProfile
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].securityContext.seccompProfile
+  - notExists:
+      path: spec.template.spec.initContainers[?(@.name == "dirs")].securityContext.seccompProfile
+  - notExists:
+      path: spec.template.spec.initContainers[?(@.name == "drain-helper")].securityContext.seccompProfile
 - it: with netnsUpstream, the node controller gets the flag and the link directory
   template: sandbox-gateway/daemonset.yaml
   set:

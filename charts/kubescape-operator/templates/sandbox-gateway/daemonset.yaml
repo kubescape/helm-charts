@@ -53,7 +53,14 @@ spec:
       securityContext:
         supplementalGroups: [101]
         seccompProfile:
+          {{- if $netns }}
+          # Written by node-agent: the runtime default with the native architecture only, so no
+          # 32-bit system call gets past node-agent's setsockopt guard. Containers wait for the file.
+          type: Localhost
+          localhostProfile: kubescape.io/sandbox-gateway.json
+          {{- else }}
           type: RuntimeDefault
+          {{- end }}
       initContainers:
         # Socket directory shared by both generations: owner 65532, group 101; admin socket directory: Envoy's.
         - name: dirs
@@ -271,6 +278,12 @@ spec:
             capabilities:
               drop: ["ALL"]
               add: ["BPF"]
+            {{- if $netns }}
+            # The same profile for a bounding set with BPF, which allows bpf(2).
+            seccompProfile:
+              type: Localhost
+              localhostProfile: kubescape.io/sandbox-gateway-bpf.json
+            {{- end }}
           lifecycle:
             # Stay up while Envoy drains.
             preStop:
