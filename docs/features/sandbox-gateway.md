@@ -124,6 +124,9 @@ upgrade over h2 fails with a 502 against servers without extended CONNECT. A nod
 routes upgrades to them needs this bootstrap; with an older one, those upgrades get a 503. An
 older node controller leaves the new clusters unused, so TLS upgrades to an h2 server still get
 the 502 until the node controller image is updated too; the h2c fix needs only the bootstrap.
+The TLS clusters offer P-384 after Envoy's default curves: over TLS 1.2 BoringSSL refuses a
+server key on a curve the client did not offer (`BAD_ECC_CERT`, a 503 for every site with a
+P-384 leaf).
 
 ### Upgrades that drain
 

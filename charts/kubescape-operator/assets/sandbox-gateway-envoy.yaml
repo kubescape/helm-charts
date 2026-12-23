@@ -120,6 +120,10 @@ static_resources:
         "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
         common_tls_context:
           alpn_protocols: [h2, http/1.1]
+          # Envoy's default curves plus P-384: over TLS 1.2 BoringSSL refuses a server key on a
+          # curve the client did not offer (BAD_ECC_CERT), and P-384 leaves are common.
+          tls_params: &upstream_tls_params
+            ecdh_curves: [X25519MLKEM768, X25519, P-256, P-384]
           validation_context:
             trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
 
@@ -155,6 +159,7 @@ static_resources:
         "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
         common_tls_context:
           alpn_protocols: [http/1.1]
+          tls_params: *upstream_tls_params
           validation_context:
             trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
 

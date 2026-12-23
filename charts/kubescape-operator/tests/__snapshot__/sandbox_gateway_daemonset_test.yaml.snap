@@ -125,6 +125,10 @@ matches the snapshot:
                 "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
                 common_tls_context:
                   alpn_protocols: [h2, http/1.1]
+                  # Envoy's default curves plus P-384: over TLS 1.2 BoringSSL refuses a server key on a
+                  # curve the client did not offer (BAD_ECC_CERT), and P-384 leaves are common.
+                  tls_params: &upstream_tls_params
+                    ecdh_curves: [X25519MLKEM768, X25519, P-256, P-384]
                   validation_context:
                     trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
 
@@ -160,6 +164,7 @@ matches the snapshot:
                 "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
                 common_tls_context:
                   alpn_protocols: [http/1.1]
+                  tls_params: *upstream_tls_params
                   validation_context:
                     trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
 
@@ -375,7 +380,7 @@ matches the snapshot:
       template:
         metadata:
           annotations:
-            checksum/envoy-config: bcfa9cfe72adf453400e472781ab4b15da05157b864f56ff8dab9a64d5882c53
+            checksum/envoy-config: 6c711dbfcf5185fd32554279b41f2c61ab0f2b96322bd7e9d388e70e37ab43f4
           labels:
             app: sandbox-gateway
             app.kubernetes.io/component: sandbox-gateway
