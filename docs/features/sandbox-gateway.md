@@ -258,11 +258,12 @@ It needs a node-agent image with `netns-connector` and a gateway Envoy image wit
   sets its resources, and its memory limit is required: every upstream socket's kernel buffers
   are charged to the connector, not to Envoy (default 512Mi).
 
-Rendering fails with the stock Envoy image, with a tag of kubescape's node-agent image
-(`quay.io/kubescape/node-agent`) older than v0.3.488 (before `netns-connector`), without
+Rendering fails with the stock Envoy image, with a node-agent tag older than v0.3.488
+(before `netns-connector`) from any repository, a mirror of a kubescape release included, without
 `nodeAgent.sandboxPolicy.enabled` (node-agent would never guard the connector), and when no
-enabled capability deploys node-agent (nothing would run the connector); other node-agent
-images, such as downstream builds on their own version line, are not checked.
+enabled capability deploys node-agent (nothing would run the connector); a build versioned on its own
+line opts out with `nodeAgent.sandboxPolicy.privateBuild` (the same opt-out as node-agent's
+other version minimums). The minimum follows the node-agent release that carries the connector.
 
 Rollout: one chart upgrade rolls node-agent (with the connector) and the gateway together, and
 nothing has to order them:
