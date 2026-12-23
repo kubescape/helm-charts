@@ -720,3 +720,36 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: configure sandboxPolicyStartGateExemptionAnnotation through nodeAgent.sandboxPolicy.startGate, not nodeAgent.config.extra.sandboxPolicyStartGateExemptionAnnotation
+
+  - it: enables without an image or control root with a private node-agent build
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.image.repository: quay.io/armosec/node-agent
+      nodeAgent.image.tag: v0.0.676
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyImage": "",'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyControlRoot": "",'
+
+  - it: still refuses a kubescape node-agent release before v0.3.389 without an image
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.image.repository: quay.io/kubescape/node-agent
+      nodeAgent.image.tag: v0.3.380
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.image is required with node-agent v0.3.380 (releases before v0.3.389 refuse to start without sandboxPolicyImage)"

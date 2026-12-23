@@ -7,6 +7,17 @@
 {{- if and (include "sandboxGateway.enabled" .) (dig "netnsUpstream" "enabled" false .Values.sandboxGateway) }}true{{- end }}
 {{- end }}
 
+{{/* The release version "X.Y.Z" of an image whose version the chart can read, else "": the default repository
+(a mirror or another build has versions of its own), and a tag "vX.Y.Z", with any "-suffix" (a release candidate)
+or "@digest" dropped. Takes (list repository defaultRepository tag). */}}
+{{- define "sandboxGateway.releaseVersion" -}}
+{{- $repo := toString (index . 0) }}
+{{- $tag := regexReplaceAll "@.*$" (toString (index . 2)) "" }}
+{{- if and (eq $repo (index . 1)) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+([-+].*)?$" $tag) }}
+{{- regexFind "[0-9]+\\.[0-9]+\\.[0-9]+" $tag }}
+{{- end }}
+{{- end }}
+
 {{/* Directory of <pod IP> links to the pods' network namespaces; node-agent writes it, the gateway reads it. */}}
 {{- define "sandboxGateway.netnsLinkDir" -}}
 /run/kubescape-sandbox/netns

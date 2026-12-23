@@ -121,10 +121,10 @@
 {{- end }}
 {{- if $sandboxPolicy.enabled }}
 {{- /* node-agent v0.3.389 and later run the compiled-in exec product image and read neither sandboxPolicyImage
-     nor sandboxPolicyControlRoot; earlier releases refuse to start without them. A non-version tag counts as
-     current. */}}
+     nor sandboxPolicyControlRoot; earlier releases refuse to start without them. Only kubescape's own
+     node-agent image is judged: another repository or a non-version tag counts as current. */}}
 {{- $agentTag := first (splitList "@" (toString .Values.nodeAgent.image.tag)) }}
-{{- $agentVersion := regexFind "^v?[0-9]+\\.[0-9]+\\.[0-9]+" $agentTag }}
+{{- $agentVersion := include "sandboxGateway.releaseVersion" (list .Values.nodeAgent.image.repository "quay.io/kubescape/node-agent" .Values.nodeAgent.image.tag) }}
 {{- $legacyAgent := and $agentVersion (semverCompare "<0.3.389" $agentVersion) }}
 {{- if and $taint.enabled $agentVersion (semverCompare "<0.3.426" $agentVersion) }}
 {{- fail (printf "nodeAgent.sandboxPolicy.startGate.startupTaint needs node-agent v0.3.426 or later (an older node-agent never removes the taint, so the nodes would take no new pods), got %s" $agentTag) }}

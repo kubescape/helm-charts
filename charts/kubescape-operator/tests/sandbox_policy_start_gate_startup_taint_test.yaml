@@ -391,6 +391,35 @@ tests:
       - failedTemplate:
           errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint needs node-agent v0.3.426 or later (an older node-agent never removes the taint, so the nodes would take no new pods), got v0.3.425"
 
+  - it: renders the taint with a private node-agent build
+    template: node-agent/configmap.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.image.repository: quay.io/armosec/node-agent
+      nodeAgent.image.tag: v0.0.676
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyStartGateStartupTaint": "sandbox\.kubescape\.io/start-gate-not-ready",'
+
+  - it: still refuses the taint with a kubescape node-agent older than v0.3.426
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.sandboxPolicy.startGate.enabled: true
+      nodeAgent.sandboxPolicy.startGate.startupTaint.enabled: true
+      nodeAgent.image.repository: quay.io/kubescape/node-agent
+      nodeAgent.image.tag: v0.3.420
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.startGate.startupTaint needs node-agent v0.3.426 or later (an older node-agent never removes the taint, so the nodes would take no new pods), got v0.3.420"
+
   - it: refuses sandboxPolicyStartGateStartupTaint in nodeAgent.config.extra
     set:
       unittest: true

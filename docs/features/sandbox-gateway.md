@@ -30,6 +30,10 @@ It needs:
   reads the `sandboxPolicyGateway*` keys, including `sandboxPolicyGatewayProcessorGID` (an older
   one leaves its pins root's and the processor exits with "permission denied").
 
+The chart judges node-agent's tag (`nodeAgent.sandboxPolicy.image` and `controlRoot` required before v0.3.389,
+`startupTaint` needing v0.3.426) only for the default `quay.io/kubescape/node-agent` repository; a
+mirror or another build, such as a private `v0.0.x` tag, is treated as current.
+
 Rendering fails with a message naming the setting when the operator, operator image, admission
 controller, certificate strategy, Kubernetes version, image tag (a null tag counts as missing)
 or Envoy memory limit requirement is not met, or when
