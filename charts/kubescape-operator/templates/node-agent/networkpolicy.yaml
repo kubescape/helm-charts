@@ -41,7 +41,10 @@ spec:
     {{- $alertmanagerUrls = splitList "," $alertmanagerUrls }}
     {{- end }}
     {{- range $alertmanagerUrls }}
-    {{- $alertmanagerPorts = append $alertmanagerPorts (regexFind "[0-9]+$" (regexFind ":[0-9]+$" .) | default "80" | atoi) }}
+    {{- /* host:port or http(s)://host[:port][/prefix] */}}
+    {{- $defaultPort := ternary "443" "80" (hasPrefix "https://" (lower .)) }}
+    {{- $host := regexReplaceAll "/.*$" (regexReplaceAll "^[a-zA-Z]+://" . "") "" }}
+    {{- $alertmanagerPorts = append $alertmanagerPorts (regexFind "[0-9]+$" (regexFind ":[0-9]+$" $host) | default $defaultPort | atoi) }}
     {{- end }}
     {{- with $alertmanagerPorts | uniq }}
     # Alerts to nodeAgent.config.alertManagerExporterUrls. Ports-only, like the
@@ -52,7 +55,7 @@ spec:
           protocol: TCP
         {{- end }}
     {{- end }}
-    {{- with regexFind ":[0-9]+$" (.Values.nodeAgent.config.syslogExporterURL | default "") }}
+    {{- with regexFind ":[0-9]+$" (.Values.nodeAgent.config.syslogExporterURL | default "" | trimSuffix "/") }}
     # Alerts to nodeAgent.config.syslogExporterURL. SYSLOG_PROTOCOL can select either protocol.
     - ports:
         - port: {{ trimPrefix ":" . | atoi }}
