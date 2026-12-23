@@ -116,6 +116,18 @@ image in step: without the cluster no entries arrive, and busy names are release
 chart leaves the flush interval and idle time at the node controller's defaults (see its
 `docs/features/node-controller.md`, "The access log").
 
+The upstream clusters carry the protocol fixes the node controller's routes rely on. `orig_dst`
+and `orig_dst_netns` speak the client's protocol upstream, so gRPC over h2c stays HTTP/2 and keeps
+its `grpc-status` trailer. `orig_dst_tls_h1` and `orig_dst_tls_netns_h1` are the TLS clusters with
+HTTP/1.1 only: the node controller sends WebSocket upgrades on the TLS chains there, since an
+upgrade over h2 fails with a 502 against servers without extended CONNECT. A node controller that
+routes upgrades to them needs this bootstrap; with an older one, those upgrades get a 503. An
+older node controller leaves the new clusters unused, so TLS upgrades to an h2 server still get
+the 502 until the node controller image is updated too; the h2c fix needs only the bootstrap.
+The TLS clusters offer P-384 after Envoy's default curves: over TLS 1.2 BoringSSL refuses a
+server key on a curve the client did not offer (`BAD_ECC_CERT`, a 503 for every site with a
+P-384 leaf).
+
 ### Upgrades that drain
 
 A plain DaemonSet rollout stops the old pod before the new one listens, which node-agent's
