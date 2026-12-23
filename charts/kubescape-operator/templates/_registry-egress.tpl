@@ -5,7 +5,7 @@ Usage: include "kubescape-operator.addressPort" (dict "address" $address "insecu
 */ -}}
 {{- define "kubescape-operator.addressPort" -}}
 {{- $address := .address | default "" | toString -}}
-{{- $host := first (splitList "/" (regexReplaceAll "^[a-zA-Z]+://" $address "")) -}}
+{{- $host := first (regexSplit "[/?#]" (regexReplaceAll "^[a-zA-Z]+://" $address "") 2) -}}
 {{- if regexMatch ":[0-9]+$" $host -}}
 {{- regexFind "[0-9]+$" $host | atoi -}}
 {{- else if or .insecure (hasPrefix "http://" (lower $address)) -}}
