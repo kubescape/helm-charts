@@ -74,6 +74,15 @@ One pod per node on the host network, under the `sandboxGateway.name` service ac
   container that mounts the host bpffs without an explicit non-root user and
   `allowPrivilegeEscalation: false`. The `dirs` init container keeps only `CHOWN` and `FOWNER`.
   `netnsUpstream.enabled` adds no capability to the gateway: node-agent's connector holds it.
+- Seccomp: `RuntimeDefault` without `netnsUpstream`. With it, the pod runs on the `Localhost`
+  profile `kubescape.io/sandbox-gateway.json` and the processor on
+  `kubescape.io/sandbox-gateway-bpf.json`. node-agent writes both to the kubelet's seccomp
+  directory when its redirect starts: the runtime default for that bounding set (none, and
+  `CAP_BPF`) with only the native architecture. The runtime default also allows 32-bit system
+  calls (`int 0x80` on amd64), and a 32-bit `setsockopt` skips node-agent's setsockopt guard. The
+  kubelet starts the containers only once the files exist, and node-agent counts the gateway as
+  down while a container runs on another profile (node-agent's
+  docs/features/sandbox-http-gateway-redirect.md, "32-bit system calls").
 - Debug servers are off (`--debug-addr=`). No container declares a port and no Service exposes
   the pod.
 - Every init container has `sandboxGateway.initContainers.resources` and a read-only root
