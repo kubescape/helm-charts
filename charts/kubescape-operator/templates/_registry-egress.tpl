@@ -17,9 +17,14 @@ Usage: include "kubescape-operator.addressPort" (dict "address" $address "insecu
 
 {{- /*
 Egress rule for the configured registries that do not listen on 443, which is open anyway.
+Only to the peers in global.networkPolicy.registryEgressTo, and no rule without them: a rule
+that has ports but no peers would open those ports to every destination, also when another rule
+pins one of them (apiServerIP, httpsProxyIP, the metadata address).
 Usage: include "kubescape-operator.registryEgressRule" (dict "Values" .Values "extra" (list ...addresses))
 */ -}}
 {{- define "kubescape-operator.registryEgressRule" -}}
+{{- $peers := .Values.global.networkPolicy.registryEgressTo | default list -}}
+{{- $_ := include "kubescape-operator.validateIngressPeers" (dict "peers" $peers "path" "global.networkPolicy.registryEgressTo") -}}
 {{- $ports := list -}}
 {{- range ((.Values.imageScanning).privateRegistries).credentials | default list -}}
 {{- if .registry -}}
@@ -31,11 +36,14 @@ Usage: include "kubescape-operator.registryEgressRule" (dict "Values" .Values "e
 {{- $ports = append $ports (include "kubescape-operator.addressPort" (dict "address" .)) -}}
 {{- end -}}
 {{- end -}}
-{{- with without ($ports | uniq | sortAlpha) "443" -}}
+{{- $ports = without ($ports | uniq | sortAlpha) "443" -}}
+{{- if and $peers $ports -}}
 - ports:
-  {{- range . }}
+  {{- range $ports }}
     - port: {{ . }}
       protocol: TCP
   {{- end }}
+  to:
+    {{- toYaml $peers | nindent 4 }}
 {{- end -}}
 {{- end -}}

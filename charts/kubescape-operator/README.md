@@ -713,6 +713,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | global.networkPolicy.enabled | bool | `true` | Create ingress NetworkPolicies for all components. **On by default**, see [Network policies](https://github.com/kubescape/helm-charts/blob/main/docs/features/network-policies.md) |
 | global.networkPolicy.createEgressRules | bool | `false` | Also restrict egress (DNS, kube-apiserver, proxy and the destinations each component needs) |
 | global.networkPolicy.apiServerIP | string | `""` | Pin the kube-apiserver egress rule to this IP |
+| global.networkPolicy.registryEgressTo | list | `[]` | NetworkPolicyPeer list kubevuln and the operator may reach on the configured registry ports other than 443; empty adds no rule. See docs/features/network-policies.md |
 | global.networkPolicy.apiServerPort | int | `443` | kube-apiserver port for the egress rules; the `default/kubernetes` endpoint ports are added when they can be looked up |
 | global.kubescapePsp.enabled | bool | `false` | Enable all privileges in Pod Security Policies for Kubescape namespace |
 | global.httpsProxy | string | `""` | Set https egress proxy for all components. Must supply also port.  |
