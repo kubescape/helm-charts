@@ -26,6 +26,11 @@ spec:
     - ports:
         - port: 443
           protocol: TCP
+    {{- $addresses := append (values (.Values.kubevuln.config.proxyRegistryMap | default dict)) .Values.kubevuln.config.grypeDbListingURL }}
+    {{- with include "kubescape-operator.registryEgressRule" (dict "Values" .Values "extra" $addresses) }}
+    # registries, mirrors and a Grype listing URL configured with another port
+    {{- . | nindent 4 }}
+    {{- end }}
 {{ tpl (.Files.Get "assets/common-egress-rules.yaml") . | indent 4 }}
     {{- if .Values.grypeOfflineDB.enabled }}
     # the Grype database listing and archives come from grype-offline-db (cloudapi listingURL).

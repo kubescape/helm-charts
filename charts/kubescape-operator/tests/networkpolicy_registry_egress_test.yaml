@@ -1,0 +1,189 @@
+suite: egress to registries on other ports than 443
+templates:
+  - kubevuln/networkpolicy.yaml
+  - operator/networkpolicy.yaml
+set:
+  unittest: true
+  clusterName: kind-kind
+  global.networkPolicy.enabled: true
+  global.networkPolicy.createEgressRules: true
+tests:
+  - it: keeps the pinned API server port closed to other destinations after an upgrade
+    set:
+      global.networkPolicy.apiServerIP: 10.0.0.1
+      global.networkPolicy.apiServerPort: 6443
+      imageScanning.privateRegistries.credentials:
+        - registry: registry.corp:6443
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 6443
+                protocol: TCP
+            to:
+              - ipBlock:
+                  cidr: 10.0.0.1/32
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 6443
+                protocol: TCP
+  - it: keeps port 80 closed to other destinations than the metadata service after an upgrade
+    set:
+      imageScanning.privateRegistries.credentials:
+        - registry: plain.corp
+          insecure: true
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 80
+                protocol: TCP
+            to:
+              - ipBlock:
+                  cidr: 169.254.169.254/32
+        template: operator/networkpolicy.yaml
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 80
+                protocol: TCP
+  - it: adds no rule for kubevuln without registryEgressTo
+    template: kubevuln/networkpolicy.yaml
+    set: &registries
+      imageScanning.privateRegistries.credentials:
+        - registry: registry.corp:5000
+      kubevuln.config.proxyRegistryMap:
+        docker.io: mirror.corp:5001
+      kubevuln.config.grypeDbListingURL: http://grype.corp/listing.json
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+  - it: adds no rule for the operator without registryEgressTo
+    template: operator/networkpolicy.yaml
+    set: *registries
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+  - it: opens the port of a registry on the API server port only to the given peers
+    set:
+      global.networkPolicy.apiServerIP: 10.0.0.1
+      global.networkPolicy.apiServerPort: 6443
+      global.networkPolicy.registryEgressTo:
+        - ipBlock:
+            cidr: 10.20.0.15/32
+      imageScanning.privateRegistries.credentials:
+        - registry: registry.corp:6443
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 6443
+                protocol: TCP
+            to:
+              - ipBlock:
+                  cidr: 10.20.0.15/32
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 6443
+                protocol: TCP
+  - it: opens the ports of the configured private registries once
+    set:
+      global.networkPolicy.registryEgressTo: &peers
+        - ipBlock:
+            cidr: 10.20.0.0/24
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: harbor
+      imageScanning.privateRegistries.credentials:
+        - registry: registry.corp:5000
+        - registry: https://other.corp:5000/v2/
+        - registry: harbor.corp:08443
+        - registry: plain.corp
+          insecure: true
+        - registry: quay.io
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5000
+                protocol: TCP
+              - port: 80
+                protocol: TCP
+              - port: 8443
+                protocol: TCP
+            to: *peers
+  - it: adds no rule for kubevuln when every address is on 443
+    template: kubevuln/networkpolicy.yaml
+    set:
+      global.networkPolicy.registryEgressTo: *peers
+      imageScanning.privateRegistries.credentials:
+        - registry: quay.io
+        - registry: https://registry.corp:443
+      kubevuln.config.proxyRegistryMap:
+        docker.io: mirror.corp
+      kubevuln.config.grypeDbListingURL: https://grype.corp/listing.json
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+  - it: opens the ports of the mirrors and the Grype listing for kubevuln
+    template: kubevuln/networkpolicy.yaml
+    set:
+      global.networkPolicy.registryEgressTo: *peers
+      kubevuln.config.proxyRegistryMap:
+        docker.io: mirror.corp:5001
+      kubevuln.config.grypeDbListingURL: http://grype.corp/listing.json
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5001
+                protocol: TCP
+              - port: 80
+                protocol: TCP
+            to: *peers
+  - it: reads the port of a Grype listing that has a query but no path
+    template: kubevuln/networkpolicy.yaml
+    set:
+      global.networkPolicy.registryEgressTo: *peers
+      kubevuln.config.grypeDbListingURL: https://grype.corp:8443?channel=stable
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 8443
+                protocol: TCP
+            to: *peers
+  - it: keeps the mirror and Grype ports closed for the operator
+    template: operator/networkpolicy.yaml
+    set:
+      global.networkPolicy.registryEgressTo: *peers
+      kubevuln.config.proxyRegistryMap:
+        docker.io: mirror.corp:5001
+      kubevuln.config.grypeDbListingURL: http://grype.corp/listing.json
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+  - it: rejects an invalid CIDR in registryEgressTo
+    template: operator/networkpolicy.yaml
+    set:
+      global.networkPolicy.registryEgressTo:
+        - ipBlock:
+            cidr: 10.20.0.0
+    asserts:
+      - failedTemplate:
+          errorMessage: 'global.networkPolicy.registryEgressTo: invalid ipBlock.cidr "10.20.0.0" (want valid CIDR, e.g. 10.0.0.0/24 or 2001:db8::/64)'
