@@ -83,6 +83,9 @@ spec:
           periodSeconds: 3
         env:
         {{- include "apiauth.serverEnv" . | nindent 8 }}
+        {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" .Values.kubescape.env) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- if .Values.kubescape.resources.limits.memory }}
         - name: GOMEMLIMIT
           value: {{ include "kubescape-operator.gomemlimit" (dict "memory" .Values.kubescape.resources.limits.memory "percentage" .Values.kubescape.gomemlimitPercentage) | quote }}
@@ -278,6 +281,10 @@ spec:
         - name: extra-ca-certificates
           mountPath: /etc/ssl/certs/{{ $key }}
           subPath: {{ $key }}
+    {{- else }}
+        - name: extra-ca-certificates
+          mountPath: /etc/ssl/extra-certs
+          readOnly: true
     {{- end }}
 {{- end }}
       volumes:

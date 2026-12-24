@@ -215,3 +215,26 @@ Fails rendering with a descriptive error if validation fails.
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+global.extraCaCertificates mounts each key of the Secret into /etc/ssl/certs. The keys come
+from lookup, which finds nothing without cluster access (helm template, Argo CD) or before
+the Secret exists. The containers then mount the whole Secret at /etc/ssl/extra-certs, and
+this env var makes Go read that directory too. An SSL_CERT_DIR in "env" (the env list of
+the component) wins.
+Usage: {{ include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" .Values.<component>.env) }}
+*/}}
+{{- define "kubescape-operator.extraCaCertDirEnv" -}}
+{{- $custom := false }}
+{{- range .env }}
+{{- if eq .name "SSL_CERT_DIR" }}
+{{- $custom = true }}
+{{- end }}
+{{- end }}
+{{- if and .Values.global.extraCaCertificates.enabled (not $custom) }}
+{{- if not (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+- name: SSL_CERT_DIR
+  value: /etc/ssl/certs:/etc/ssl/extra-certs
+{{- end }}
+{{- end }}
+{{- end }}

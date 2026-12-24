@@ -67,6 +67,9 @@ spec:
 {{ toYaml .Values.synchronizer.resources | indent 12 }}
           env:
             {{- include "apiauth.serverEnv" . | nindent 12 }}
+            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" .Values.synchronizer.env) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             - name: HELM_RELEASE
               value: kubescape-operator-{{ .Chart.Version | replace "+" "_" }}
             {{- if .Values.synchronizer.resources.limits.memory }}
@@ -110,6 +113,10 @@ spec:
             - name: extra-ca-certificates
               mountPath: /etc/ssl/certs/{{ $key }}
               subPath: {{ $key }}
+            {{- else }}
+            - name: extra-ca-certificates
+              mountPath: /etc/ssl/extra-certs
+              readOnly: true
             {{- end }}
             {{- end }}
             - name: config

@@ -177,6 +177,9 @@ spec:
 {{ toYaml .Values.operator.resources | indent 12 }}
           env:
             {{- include "apiauth.serverEnv" . | nindent 12 }}
+            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" .Values.operator.env) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             - name: KS_API_TOKEN_FILE
               value: {{ include "apiauth.tokenFile" . | quote }}
             - name: NODE_NAME
@@ -303,6 +306,10 @@ spec:
             - name: extra-ca-certificates
               mountPath: /etc/ssl/certs/{{ $key }}
               subPath: {{ $key }}
+            {{- else }}
+            - name: extra-ca-certificates
+              mountPath: /etc/ssl/extra-certs
+              readOnly: true
             {{- end }}
             {{- end }}
             {{- if eq .Values.capabilities.admissionController "enable" }}

@@ -145,6 +145,9 @@ When no CPU limit is set, kubelet substitutes the node's allocatable CPU here.
 - name: API_URL
   value: "https://{{ .Values.server }}"
 {{- end }}
+{{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" .Values.nodeAgent.env) }}
+{{ . }}
+{{- end }}
 {{- range .Values.nodeAgent.env }}
 {{- if .autoscalerMode }}
 - {{ toYaml . | nindent 2 | trim }}
@@ -228,6 +231,10 @@ Parameters:
 - name: extra-ca-certificates
   mountPath: /etc/ssl/certs/{{ $key }}
   subPath: {{ $key }}
+  readOnly: true
+{{- else }}
+- name: extra-ca-certificates
+  mountPath: /etc/ssl/extra-certs
   readOnly: true
 {{- end }}
 {{- end }}
@@ -323,6 +330,9 @@ Parameters:
   resources:
 {{ toYaml .Values.nodeAgent.sbomScanner.resources | indent 4 }}
   env:
+    {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" list) }}
+    {{- . | nindent 4 }}
+    {{- end }}
     {{- if .Values.nodeAgent.sbomScanner.resources.limits.memory }}
     - name: GOMEMLIMIT
       value: {{ include "kubescape-operator.gomemlimit" (dict "memory" .Values.nodeAgent.sbomScanner.resources.limits.memory "percentage" .Values.nodeAgent.gomemlimitPercentage) | quote }}
@@ -395,6 +405,10 @@ Parameters:
     - name: extra-ca-certificates
       mountPath: /etc/ssl/certs/{{ $key }}
       subPath: {{ $key }}
+      readOnly: true
+  {{- else }}
+    - name: extra-ca-certificates
+      mountPath: /etc/ssl/extra-certs
       readOnly: true
   {{- end }}
   {{- end }}

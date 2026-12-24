@@ -79,6 +79,9 @@ spec:
 {{ toYaml .Values.kubevuln.resources | indent 12 }}
           env:
             {{- include "apiauth.serverEnv" . | nindent 12 }}
+            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" .Values.kubevuln.env) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- if .Values.kubevuln.resources.limits.memory }}
             - name: GOMEMLIMIT
               value: {{ include "kubescape-operator.gomemlimit" (dict "memory" .Values.kubevuln.resources.limits.memory "percentage" .Values.kubevuln.gomemlimitPercentage) | quote }}
@@ -152,6 +155,10 @@ spec:
             - name: extra-ca-certificates
               mountPath: /etc/ssl/certs/{{ $key }}
               subPath: {{ $key }}
+        {{- else }}
+            - name: extra-ca-certificates
+              mountPath: /etc/ssl/extra-certs
+              readOnly: true
         {{- end }}
 {{- end }}
 {{- if .Values.kubevuln.sbomScanner.enabled }}
@@ -170,6 +177,9 @@ spec:
           resources:
 {{ toYaml .Values.kubevuln.sbomScanner.resources | indent 12 }}
           env:
+            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" list) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- if .Values.kubevuln.sbomScanner.resources.limits.memory }}
             - name: GOMEMLIMIT
               value: {{ include "kubescape-operator.gomemlimit" (dict "memory" .Values.kubevuln.sbomScanner.resources.limits.memory "percentage" .Values.kubevuln.gomemlimitPercentage) | quote }}
@@ -206,6 +216,10 @@ spec:
             - name: extra-ca-certificates
               mountPath: /etc/ssl/certs/{{ $key }}
               subPath: {{ $key }}
+        {{- else }}
+            - name: extra-ca-certificates
+              mountPath: /etc/ssl/extra-certs
+              readOnly: true
         {{- end }}
 {{- end }}
 {{- end }}
