@@ -5,6 +5,7 @@
 {{- $drain := include "sandboxGateway.drainSeconds" . | int }}
 {{- $capture := $gw.captureConfig.reportReceiverUrl }}
 {{- $netns := include "sandboxGateway.netnsUpstream" . }}
+{{- $handoff := include "sandboxGateway.handoff" . }}
 {{- $procEnv := include "sandboxGateway.processorEnv" . | fromYamlArray }}
 {{- $upload := include "sandboxGateway.processorUploads" $procEnv }}
 {{- $labels := dict "Chart" .Chart "Release" .Release "Values" .Values "app" $gw.name "tier" .Values.global.namespaceTier }}
@@ -21,7 +22,8 @@ spec:
   selector:
     matchLabels:
       {{- include "kubescape-operator.selectorLabels" $labels | nindent 6 }}
-  # The new pod listens beside the old one (SO_REUSEPORT) before the old one drains.
+  # The new pod starts beside the old one; with the handoff it listens on the other ports and node-agent moves the redirect
+  # to it before it is Ready, so the old one drains only after traffic moved.
   updateStrategy:
     type: RollingUpdate
     rollingUpdate:
@@ -55,7 +57,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # Socket directory shared by both generations: owner 65532, group 101; admin socket directory: Envoy's.
+        # This pod's socket directory: owner 65532, group 101; admin socket directory: Envoy's.
         - name: dirs
           image: "{{ $gw.envoy.image.repository }}:{{ $gw.envoy.image.tag }}"
           imagePullPolicy: {{ $gw.envoy.image.pullPolicy }}
@@ -71,7 +73,7 @@ spec:
           resources:
             {{- toYaml $gw.initContainers.resources | nindent 12 }}
           volumeMounts:
-            - name: run
+            - name: sock
               mountPath: /run/kubescape-sandbox
             - name: admin
               mountPath: /run/sandbox-gateway
@@ -91,6 +93,43 @@ spec:
           volumeMounts:
             - name: bin
               mountPath: /sandbox-gateway-bin
+        {{- if $handoff }}
+        # Once per pod: the ports node-agent does not redirect to (its active-port file), so this pod starts beside the old one.
+        - name: handoff-ports
+          image: "{{ $gw.drainHelper.image.repository }}:{{ $gw.drainHelper.image.tag }}"
+          imagePullPolicy: {{ $gw.drainHelper.image.pullPolicy }}
+          command:
+            - drainctl
+            - color
+            - -ports=/run/kubescape-sandbox/ports.json
+            - -active=/run/kubescape-sandbox-handoff/active-port
+            - -listener-port={{ $gw.listenerPort }}
+            - -health-port={{ $gw.healthPort }}
+            - -handoff-port={{ $gw.handoffPort }}
+            - -handoff-health-port={{ $gw.handoffHealthPort }}
+          env:
+            # node-agent moves the redirect here only once this pod's outbound limit is attached.
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+          securityContext:
+            runAsUser: 65532
+            # node-agent's directory is searchable by the processor's group only.
+            runAsGroup: {{ include "sandboxGateway.processorGID" . }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $gw.initContainers.resources | nindent 12 }}
+          volumeMounts:
+            - name: sock
+              mountPath: /run/kubescape-sandbox
+            - name: handoff
+              mountPath: /run/kubescape-sandbox-handoff
+              readOnly: true
+        {{- end }}
       # No ports or hostPort on any container: the surge pod must schedule beside the old one.
       containers:
         - name: envoy
@@ -131,12 +170,6 @@ spec:
               {{- if $netns }}
               add: ["SYS_ADMIN"]
               {{- end }}
-          # This pod's own Envoy over its admin socket: an HTTP probe of the node port may reach the other generation.
-          readinessProbe:
-            exec:
-              command: ["/sandbox-gateway-bin/drainctl", "ready"]
-            periodSeconds: 2
-            timeoutSeconds: 1
           lifecycle:
             # Stop accepting now, then serve the open streams for the drain time.
             preStop:
@@ -145,7 +178,7 @@ spec:
           resources:
             {{- toYaml $gw.envoy.resources | nindent 12 }}
           volumeMounts:
-            - name: run
+            - name: sock
               mountPath: /run/kubescape-sandbox
             - name: admin
               mountPath: /run/sandbox-gateway
@@ -180,6 +213,9 @@ spec:
             - --leaf-ttl={{ $gw.leafTTL }}
             - --listener-port={{ $gw.listenerPort }}
             - --health-port={{ $gw.healthPort }}
+            {{- if $handoff }}
+            - --ports-file=/run/kubescape-sandbox/ports.json
+            {{- end }}
             {{- if $netns }}
             - --netns-upstream
             - --netns-link-dir={{ include "sandboxGateway.netnsLinkDir" . }}
@@ -199,6 +235,11 @@ spec:
                   fieldPath: spec.nodeName
             - name: SANDBOX_GATEWAY_SOCKET_GID
               value: "101"
+            # Reported to node-agent, which moves the redirect to this pod only once its outbound limit is attached.
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
           securityContext:
             runAsUser: 65532
             runAsGroup: 65532
@@ -214,7 +255,7 @@ spec:
           resources:
             {{- toYaml $gw.nodeController.resources | nindent 12 }}
           volumeMounts:
-            - name: run
+            - name: sock
               mountPath: /run/kubescape-sandbox
             - name: admin
               mountPath: /run/sandbox-gateway
@@ -244,6 +285,7 @@ spec:
             - --max-node-requests={{ $gw.maxNodeRequests | int }}
             - --otlp-endpoint={{ $gw.otlpEndpoint }}
             - --maps-dir=/sandbox-bpf
+            - --lookup-socket=/run/kubescape-sandbox-node/lookup.sock
             {{- if $capture }}
             - --capture-config=/run/sandbox-gateway-capture/config.json
             {{- end }}
@@ -284,6 +326,23 @@ spec:
             capabilities:
               drop: ["ALL"]
               add: ["BPF"]
+          # This pod's own Envoy over its admin socket (an HTTP probe of a node port may reach the other generation);
+          # with the handoff, also node-agent's active-port, which only this container's group can read.
+          readinessProbe:
+            exec:
+              command:
+                - /sandbox-gateway-bin/drainctl
+                - ready
+                {{- if $handoff }}
+                - -ports=/run/kubescape-sandbox/ports.json
+                - -active=/run/kubescape-sandbox-handoff/active-port
+                {{- else if include "sandboxGateway.drainctlChecksRedirect" . }}
+                # Turning the handoff off: not ready while node-agent still redirects to the handoff port.
+                - -active=/run/kubescape-sandbox-handoff/active-port
+                - -listener-port={{ $gw.listenerPort }}
+                {{- end }}
+            periodSeconds: 2
+            timeoutSeconds: 1
           lifecycle:
             # Stay up while Envoy drains.
             preStop:
@@ -292,8 +351,22 @@ spec:
           resources:
             {{- toYaml $gw.processor.resources | nindent 12 }}
           volumeMounts:
-            - name: run
+            - name: sock
               mountPath: /run/kubescape-sandbox
+            # node-agent's lookup socket.
+            - name: run
+              mountPath: /run/kubescape-sandbox-node
+              readOnly: true
+            # node-agent's active port: a directory no gateway pod keeps sockets in, so only node-agent writes it.
+            - name: handoff
+              mountPath: /run/kubescape-sandbox-handoff
+              readOnly: true
+            - name: admin
+              mountPath: /run/sandbox-gateway
+              readOnly: true
+            - name: bin
+              mountPath: /sandbox-gateway-bin
+              readOnly: true
             # Only node-agent's redirect pin directory: the bpffs root is 0700 and holds node-agent's other pins.
             - name: bpf
               mountPath: /sandbox-bpf
@@ -337,10 +410,27 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       volumes:
+        # node-agent's directory: its lookup socket.
         - name: run
           hostPath:
             path: /run/kubescape-sandbox
             type: DirectoryOrCreate
+        # node-agent's active port, root's 0755.
+        - name: handoff
+          hostPath:
+            path: /run/kubescape-sandbox-handoff
+            type: DirectoryOrCreate
+        # This pod's own sockets, never shared with the other generation. Without the handoff both pods share
+        # listenerPort, so they share the socket directory too, as before the handoff: the old processor answers the
+        # new Envoy until the new processor listens.
+        - name: sock
+          {{- if $handoff }}
+          emptyDir: {}
+          {{- else }}
+          hostPath:
+            path: /run/kubescape-sandbox
+            type: DirectoryOrCreate
+          {{- end }}
         # node-agent creates it when the redirect starts; the pod waits for it.
         - name: bpf
           hostPath:
