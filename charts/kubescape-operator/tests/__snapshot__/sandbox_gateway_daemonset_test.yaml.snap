@@ -125,6 +125,10 @@ matches the snapshot:
                 "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
                 common_tls_context:
                   alpn_protocols: [h2, http/1.1]
+                  # Envoy's default curves plus P-384: over TLS 1.2 BoringSSL refuses a server key on a
+                  # curve the client did not offer (BAD_ECC_CERT), and P-384 leaves are common.
+                  tls_params: &upstream_tls_params
+                    ecdh_curves: [X25519MLKEM768, X25519, P-256, P-384]
                   validation_context:
                     trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
 
@@ -136,10 +140,37 @@ matches the snapshot:
             lb_policy: CLUSTER_PROVIDED
             connect_timeout: 5s
             upstream_connection_options: *upstream_keepalive
+            # The downstream's protocol: an h2c request (gRPC) stays HTTP/2 and keeps its trailers.
+            typed_extension_protocol_options: &upstream_plain_http
+              envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+                "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+                use_downstream_protocol_config: { http_protocol_options: {}, http2_protocol_options: {} }
 
-          # orig_dst_tls and orig_dst, but each connection is opened in the source pod's network
-          # namespace, so the destination sees the pod's address and the pod's network policies
-          # apply. The node controller's chains use these with -netns-upstream, and every one of
+          # orig_dst_tls for upgrade requests (WebSocket): HTTP/1.1 only, since an upgrade cannot go
+          # over h2 to an upstream without extended CONNECT. The TLS chains route upgrades here.
+          - name: orig_dst_tls_h1
+            type: ORIGINAL_DST
+            lb_policy: CLUSTER_PROVIDED
+            connect_timeout: 5s
+            upstream_connection_options: *upstream_keepalive
+            typed_extension_protocol_options: &upstream_tls_h1
+              envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+                "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+                upstream_http_protocol_options: { auto_sni: true, auto_san_validation: true }
+                explicit_http_config: { http_protocol_options: {} }
+            transport_socket: &upstream_tls_h1_socket
+              name: envoy.transport_sockets.tls
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+                common_tls_context:
+                  alpn_protocols: [http/1.1]
+                  tls_params: *upstream_tls_params
+                  validation_context:
+                    trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+
+          # orig_dst_tls, orig_dst and orig_dst_tls_h1, but each connection is opened in the source
+          # pod's network namespace, so the destination sees the pod's address and the pod's network
+          # policies apply. The node controller's chains use these with -netns-upstream, and every one of
           # them sets the namespace path (a link node-agent writes) in filter state: without it
           # Envoy would connect from the node's namespace. A path Envoy cannot open fails the
           # connection; it never falls back to the node's namespace. Pools are per
@@ -165,6 +196,17 @@ matches the snapshot:
             type: ORIGINAL_DST
             lb_policy: CLUSTER_PROVIDED
             connect_timeout: 5s
+            typed_extension_protocol_options: *upstream_plain_http
+            connection_pool_per_downstream_connection: true
+            upstream_connection_options: *upstream_keepalive
+            upstream_bind_config: *netns_bind
+
+          - name: orig_dst_tls_netns_h1
+            type: ORIGINAL_DST
+            lb_policy: CLUSTER_PROVIDED
+            connect_timeout: 5s
+            typed_extension_protocol_options: *upstream_tls_h1
+            transport_socket: *upstream_tls_h1_socket
             connection_pool_per_downstream_connection: true
             upstream_connection_options: *upstream_keepalive
             upstream_bind_config: *netns_bind
@@ -338,7 +380,7 @@ matches the snapshot:
       template:
         metadata:
           annotations:
-            checksum/envoy-config: f02e4a6549fdc8cd0e6923f17a0e3f907a8425ca648204b544afa20590bdbb76
+            checksum/envoy-config: 6c711dbfcf5185fd32554279b41f2c61ab0f2b96322bd7e9d388e70e37ab43f4
           labels:
             app: sandbox-gateway
             app.kubernetes.io/component: sandbox-gateway
