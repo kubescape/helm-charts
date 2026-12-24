@@ -11,10 +11,15 @@ set:
   unittest: true
   clusterName: kind-kind
   capabilities.sandboxGateway: enable
-  sandboxGateway.nodeController.image.tag: v0.0.1
-  sandboxGateway.processor.image.tag: v0.0.1
-  sandboxGateway.drainHelper.image.tag: v0.0.1
-  operator.image.tag: v0.2.280
+  sandboxGateway.nodeController.image.tag: v0.2.1
+  sandboxGateway.processor.image.tag: v0.2.1
+  sandboxGateway.drainHelper.image.tag: v0.2.1
+  # The handoff is off by default; these suites run it, with releases newer than the last ones without it.
+  sandboxGateway.handoffPort: 18445
+  sandboxGateway.handoffHealthPort: 18446
+  sandboxGateway.trustWebhook.handoffPort: 18445
+  nodeAgent.image.tag: v0.3.488
+  operator.image.tag: v0.2.308
 tests:
 - it: renders nothing by default
   set:
@@ -87,11 +92,13 @@ tests:
   - equal:
       path: spec.template.spec.containers[?(@.name == "envoy")].lifecycle.preStop.exec.command
       value: [/sandbox-gateway-bin/drainctl, drain, -wait, 120s]
-  - equal:
+  - notExists:
       path: spec.template.spec.containers[?(@.name == "envoy")].readinessProbe
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe
       value:
         exec:
-          command: [/sandbox-gateway-bin/drainctl, ready]
+          command: [/sandbox-gateway-bin/drainctl, ready, -ports=/run/kubescape-sandbox/ports.json, -active=/run/kubescape-sandbox-handoff/active-port]
         periodSeconds: 2
         timeoutSeconds: 1
   - equal:
@@ -103,7 +110,7 @@ tests:
   - equal:
       path: spec.template.spec.terminationGracePeriodSeconds
       value: 135
-- it: holds nothing node-agent counts as escaping the outbound limit (node-agent sets tcp_migrate_req)
+- it: holds nothing node-agent counts as escaping the outbound limit
   template: sandbox-gateway/daemonset.yaml
   asserts:
   - notExists:
@@ -135,6 +142,14 @@ tests:
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "drain-helper")].securityContext.capabilities
       value: {drop: [ALL]}
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].securityContext
+      value:
+        runAsUser: 65532
+        runAsGroup: 65532
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
 - it: gives every init container resources and a read-only root filesystem
   template: sandbox-gateway/daemonset.yaml
   set:
@@ -147,14 +162,14 @@ tests:
       value: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 32Mi}}
   - lengthEqual:
       path: spec.template.spec.initContainers
-      count: 2
+      count: 3
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "dirs")].securityContext.readOnlyRootFilesystem
       value: true
   - equal:
       path: spec.template.spec.initContainers[?(@.name == "drain-helper")].securityContext.readOnlyRootFilesystem
       value: true
-- it: hands the socket directory to 65532 and Envoy's group
+- it: keeps its sockets in a pod-private directory owned by 65532 and Envoy's group
   template: sandbox-gateway/daemonset.yaml
   asserts:
   - equal:
@@ -173,11 +188,42 @@ tests:
           path: /run/kubescape-sandbox
           type: DirectoryOrCreate
   - contains:
+      path: spec.template.spec.volumes
+      content: {name: sock, emptyDir: {}}
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "dirs")].volumeMounts
+      content: {name: sock, mountPath: /run/kubescape-sandbox}
+  - contains:
       path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts
-      content: {name: run, mountPath: /run/kubescape-sandbox}
+      content: {name: sock, mountPath: /run/kubescape-sandbox}
   - contains:
       path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts
-      content: {name: run, mountPath: /run/kubescape-sandbox}
+      content: {name: sock, mountPath: /run/kubescape-sandbox}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content: {name: sock, mountPath: /run/kubescape-sandbox}
+  # node-agent's directory: only the processor (lookup socket) and the handoff-ports init container, read-only.
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content: {name: handoff, mountPath: /run/kubescape-sandbox-handoff, readOnly: true}
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content: {name: handoff, mountPath: /run/kubescape-sandbox-handoff, readOnly: true}
+  # node-agent's active port has a directory of its own, no gateway container writes there.
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: handoff
+        hostPath:
+          path: /run/kubescape-sandbox-handoff
+          type: DirectoryOrCreate
+  - notContains:
+      path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].volumeMounts
+      content: {name: run, mountPath: /run/kubescape-sandbox-node, readOnly: true}
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts[?(@.name == "run")]
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].volumeMounts[?(@.name == "run")]
   - contains:
       path: spec.template.spec.volumes
       content:
@@ -258,16 +304,17 @@ tests:
       - --leaf-ttl=1h
       - --listener-port=18443
       - --health-port=18444
+      - --ports-file=/run/kubescape-sandbox/ports.json
       - --debug-addr=
   - equal:
       path: spec.template.spec.containers[?(@.name == "processor")].args
-      value: [--stale-after=5m, --max-pod-requests=64, --max-node-requests=1024, --otlp-endpoint=, --maps-dir=/sandbox-bpf, --debug-addr=]
+      value: [--stale-after=5m, --max-pod-requests=64, --max-node-requests=1024, --otlp-endpoint=, --maps-dir=/sandbox-bpf, --lookup-socket=/run/kubescape-sandbox-node/lookup.sock, --debug-addr=]
   - equal:
       path: spec.template.spec.containers[?(@.name == "node-controller")].image
-      value: quay.io/kubescape/sandbox-gateway-node-controller:v0.0.1
+      value: quay.io/kubescape/sandbox-gateway-node-controller:v0.2.1
   - equal:
       path: spec.template.spec.containers[?(@.name == "processor")].image
-      value: quay.io/kubescape/sandbox-gateway-processor:v0.0.1
+      value: quay.io/kubescape/sandbox-gateway-processor:v0.2.1
 - it: passes the processor's request limits
   template: sandbox-gateway/daemonset.yaml
   set:
@@ -365,6 +412,7 @@ tests:
       - --leaf-ttl=1h
       - --listener-port=18443
       - --health-port=18444
+      - --ports-file=/run/kubescape-sandbox/ports.json
       - --report-receiver-url=https://report.example.com
       - --capture-config-interval=2m
       - --cloud-config=/etc/config/clusterData.json
@@ -511,6 +559,75 @@ tests:
       path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts[?(@.name == "cloud-secret")]
   - notExists:
       path: spec.template.spec.volumes[?(@.name == "cloud-secret")]
+- it: takes the port pair node-agent does not redirect to, once per pod
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  # After dirs, which makes the socket directory 65532's.
+  - equal:
+      path: spec.template.spec.initContainers[2].name
+      value: handoff-ports
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].command
+      value: [drainctl, color, -ports=/run/kubescape-sandbox/ports.json, -active=/run/kubescape-sandbox-handoff/active-port, -listener-port=18443, -health-port=18444, -handoff-port=18445, -handoff-health-port=18446]
+  - equal:
+      path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].image
+      value: quay.io/kubescape/sandbox-gateway-drainctl:v0.2.1
+- it: without the handoff ports, shares one port pair and is ready only once the redirect is on its port
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.handoffPort: 0
+    sandboxGateway.handoffHealthPort: 0
+  asserts:
+  - notExists:
+      path: spec.template.spec.initContainers[?(@.name == "handoff-ports")]
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --ports-file=/run/kubescape-sandbox/ports.json
+  # Turning the handoff off while node-agent redirects to 18445: the old pod keeps serving until it moves back.
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready, -active=/run/kubescape-sandbox-handoff/active-port, -listener-port=18443]
+- it: without the handoff ports and with drainctl v0.1.0, checks only Envoy for readiness
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.handoffPort: 0
+    sandboxGateway.handoffHealthPort: 0
+    sandboxGateway.drainHelper.image.tag: v0.1.0
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
+      value: [/sandbox-gateway-bin/drainctl, ready]
+- it: fails on handoff ports that clash with the others
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.handoffHealthPort: 18444
+  asserts:
+  - failedTemplate:
+      errorPattern: must differ
+- it: fails on half a handoff pair
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.handoffHealthPort: 0
+  asserts:
+  - failedTemplate:
+      errorPattern: handoffPort and handoffHealthPort both set
+- it: fails on gateway images without the handoff
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.drainHelper.image.tag: v0.1.0
+  asserts:
+  - failedTemplate:
+      errorPattern: sandboxGateway.drainHelper.image.tag newer than v0.1.0
+- it: accepts v0.1.0 images without the handoff
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.nodeController.image.tag: v0.1.0
+    sandboxGateway.drainHelper.image.tag: v0.1.0
+    sandboxGateway.handoffPort: 0
+    sandboxGateway.handoffHealthPort: 0
+  asserts:
+  - isKind:
+      of: DaemonSet
 - it: renders the in-place escape hatch
   template: sandbox-gateway/daemonset.yaml
   set:
@@ -813,6 +930,8 @@ tests:
   template: sandbox-gateway/daemonset.yaml
   set:
     operator.image.tag: v0.2.280@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    sandboxGateway.handoffPort: 0
+    sandboxGateway.handoffHealthPort: 0
   asserts:
   - hasDocuments:
       count: 1

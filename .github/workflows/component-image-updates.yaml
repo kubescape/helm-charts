@@ -34,6 +34,11 @@ jobs:
       - run: pip install PyYAML==6.0.2
       - run: python3 -B -m unittest discover -s scripts/component-updates -v
       - run: python3 -B -m unittest discover -s scripts/workflow-permissions -v
+      - name: Verify Helm snapshots with a UID absent from the image
+        if: github.event_name == 'pull_request'
+        env:
+          HELM_UNITTEST_USER: '65532:65532'
+        run: scripts/component-updates/helm-unittest.sh -f tests/snapshot_test.yaml
 
   discover:
     if: github.event_name != 'pull_request' && github.repository == 'kubescape/helm-charts' && github.ref == 'refs/heads/main'
@@ -58,7 +63,7 @@ jobs:
       - id: base
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Verify base snapshots
-        run: docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/apps" helmunittest/helm-unittest@sha256:28ea86c3e0b07f501f0c2e9c08b9f41e240f4a4b571cb5106b36cf0f0607e989 charts/kubescape-operator/
+        run: scripts/component-updates/helm-unittest.sh
       - name: Discover and prepare candidates
         id: plan
         env:
@@ -72,8 +77,8 @@ jobs:
         if: steps.plan.outputs.has_updates == 'true'
         run: |
           helm lint charts/kubescape-operator
-          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/apps" helmunittest/helm-unittest@sha256:28ea86c3e0b07f501f0c2e9c08b9f41e240f4a4b571cb5106b36cf0f0607e989 -u charts/kubescape-operator/
-          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/apps" helmunittest/helm-unittest@sha256:28ea86c3e0b07f501f0c2e9c08b9f41e240f4a4b571cb5106b36cf0f0607e989 charts/kubescape-operator/
+          scripts/component-updates/helm-unittest.sh -u
+          scripts/component-updates/helm-unittest.sh
       - name: Package validated candidate
         if: steps.plan.outputs.has_updates == 'true'
         run: |

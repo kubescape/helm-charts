@@ -927,18 +927,28 @@ storage:
 
 # Sandbox gateway; see capabilities.sandboxGateway.
 sandboxGateway:
-  # Needs an operator image newer than v0.2.279, and a node-agent that sets net.ipv4.tcp_migrate_req and gives the processor's group (65532) its maps.
+  # Needs an operator image newer than v0.2.279, and a node-agent that gives the processor's group (65532) its maps.
   # -- name of the gateway DaemonSet, service account, cluster role and binding; also its pods' component label
   name: sandbox-gateway
 
   # Ports on the node address. The listener port is also node-agent's redirect target and the trust webhook's gatewayPort.
   listenerPort: 18443
   healthPort: 18444
+  # Blue/green upgrade: a new gateway pod listens on the pair node-agent does not redirect to, and node-agent moves the
+  # redirect to it once it is healthy; only then is it Ready and the old pod drains. Off by default (both 0: the
+  # shared-port upgrade, where node-agent sets net.ipv4.tcp_migrate_req on the node) until node-agent, sandbox-gateway
+  # (node controller, drainctl) and operator releases with the handoff are the defaults; rendering fails with a tag known
+  # to lack it. To turn it on: 18445 and 18446, after trustWebhook.handoffPort (one upgrade before; see the docs).
+  handoffPort: 0
+  handoffHealthPort: 0
+  # While turning the handoff off with node-agent egress rules: the old handoffHealthPort, which node-agent keeps
+  # probing until the redirect is back on listenerPort (0: none). Clear it once every node has moved back.
+  drainingHealthPort: 0
 
   # Longest call kept across an upgrade: Envoy drains this long before it exits.
   drainSeconds: 30
   updateStrategy:
-    # A surge rollout: the new pod listens beside the old one before the old one drains, so an upgrade drops nothing.
+    # A surge rollout: the new pod starts beside the old one, which drains only after the new one is Ready, so an upgrade drops nothing.
     # On a full node the surge pod needs a slot: the default kubescape-critical class preempts a lower-priority pod for it;
     # with a class that cannot preempt (preemptionPolicy: Never, or no class), it stays Pending and the rollout stops there.
     # Escape hatch, audit only: maxSurge: 0 and maxUnavailable: 1 replace each pod in place, needing no slot,
@@ -996,7 +1006,7 @@ sandboxGateway:
   # Needs a node-agent image with netns-connector and a gateway Envoy image with the netns shim. Rendering fails only for stock envoyproxy/envoy and for a node-agent tag older than v0.3.488 from any repository (a mirror of a kubescape release lacks `netns-connector` too; a build versioned on its own line sets `nodeAgent.sandboxPolicy.privateBuild`), and without `nodeAgent.sandboxPolicy.enabled`.
   # The gateway pod then runs on node-agent's native-only seccomp profiles (kubescape.io/sandbox-gateway*.json in the kubelet's seccomp directory): no 32-bit system call gets past node-agent's setsockopt guard.
   # Only symlink links work (containerd, CRI-O: named netns); node-agent's bind-mount fallback for runtimes without named netns needs Bidirectional propagation, which the chart does not set, and fails closed.
-  # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort. Sandboxed pods should drop NET_RAW: on CNIs without source-IP anti-spoofing, a pod holding it could spoof a neighbour's IP and get its network namespace.
+  # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort (and handoffPort with the handoff). Sandboxed pods should drop NET_RAW: on CNIs without source-IP anti-spoofing, a pod holding it could spoof a neighbour's IP and get its network namespace.
   netnsUpstream:
     # -- see above
     enabled: false
@@ -1058,8 +1068,13 @@ sandboxGateway:
   drainHelper:
     image:
       repository: quay.io/kubescape/sandbox-gateway-drainctl
+      # The tag before "@" is the version the chart checks; pin a digest only to a build of that version.
       tag: v0.1.0
       pullPolicy: IfNotPresent
+    # Whether this drainctl takes -active and -listener-port for the shared-port readiness check (turning the handoff
+    # off). Unset: on only for a release newer than v0.1.0 from the default repository (a -suffix or @digest dropped).
+    # A mirror or dev build of a capable drainctl must set true; false turns it off.
+    checksRedirect: null
 
   # Resources of the dirs and drain-helper init containers.
   initContainers:
@@ -1088,6 +1103,11 @@ sandboxGateway:
     initImage: ""
     # Image of the Chromium NSS init container; empty: none.
     nssInitImage: ""
+    # The handoff listener the webhook excludes from mesh sidecars (0: none). Set it to handoffPort one upgrade before
+    # turning the handoff on, and recreate meshed sandboxed pods (a container restart does not run admission again);
+    # clear it one upgrade after turning the handoff off, once every node is back on listenerPort. With the handoff on
+    # it must equal handoffPort.
+    handoffPort: 0
 
 nodeAgent:
   # Sandbox policy (node-agent enforcement: exec, and the privilege, network
