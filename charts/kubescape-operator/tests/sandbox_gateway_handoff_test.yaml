@@ -218,3 +218,65 @@ tests:
   asserts:
   - failedTemplate:
       errorPattern: newer than v0.2.279
+# The processor's listener port, part of node-agent's 20-byte conns key.
+- it: gives a v0.1.0 processor no listener flags
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --listener-port=18443
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --ports-file=/run/kubescape-sandbox/ports.json
+- it: gives a newer processor its listener port without the handoff
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.processor.image.tag: v0.2.1
+    sandboxGateway.listenerPort: 19443
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --listener-port=19443
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --ports-file=/run/kubescape-sandbox/ports.json
+- it: gives a newer processor the pod's color with the handoff
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    <<: *handoff
+    nodeAgent.image.tag: v0.3.488
+    sandboxGateway.processor.image.tag: v0.2.1
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --listener-port=18443
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --ports-file=/run/kubescape-sandbox/ports.json
+  # The color step writes ports.json into the directory the processor mounts at /run/kubescape-sandbox.
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "handoff-ports")].command
+      content: -ports=/run/kubescape-sandbox/ports.json
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].volumeMounts
+      content:
+        name: sock
+        mountPath: /run/kubescape-sandbox
+- it: a dev processor build opts in with knowsListener
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.processor.image.tag: sha-0d1afd3
+    sandboxGateway.processor.knowsListener: true
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --listener-port=18443
+- it: knowsListener false turns the flags off for a newer release
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.processor.image.tag: v0.2.1
+    sandboxGateway.processor.knowsListener: false
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "processor")].args
+      content: --listener-port=18443

@@ -31,6 +31,18 @@ chart can read that is newer than v0.1.0. A tag it cannot read (a mirror, a dev 
 {{- end }}
 {{- end }}
 
+{{/* Whether the processor takes -listener-port and -ports-file: like drainctlChecksRedirect, for the processor image. */}}
+{{- define "sandboxGateway.processorKnowsListener" -}}
+{{- $set := .Values.sandboxGateway.processor.knowsListener }}
+{{- if not (kindIs "invalid" $set) }}
+{{- if $set }}true{{- end }}
+{{- else }}
+{{- $img := .Values.sandboxGateway.processor.image }}
+{{- $v := include "sandboxGateway.releaseVersion" (list $img.repository "quay.io/kubescape/sandbox-gateway-processor" $img.tag) }}
+{{- if and $v (semverCompare ">0.1.0" $v) }}true{{- end }}
+{{- end }}
+{{- end }}
+
 {{/* The blue/green handoff: both handoff ports set. */}}
 {{- define "sandboxGateway.handoff" -}}
 {{- if and (include "sandboxGateway.enabled" .) .Values.sandboxGateway.handoffPort .Values.sandboxGateway.handoffHealthPort }}true{{- end }}

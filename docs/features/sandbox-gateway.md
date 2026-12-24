@@ -258,6 +258,22 @@ Rendering fails when both values are 0.
 `drainctl` is a small static binary copied into an emptyDir by the `drain-helper` init
 container (`sandboxGateway.drainHelper.image`); the Envoy image has no HTTP client.
 
+### The listener port in the conns key
+
+During a handoff a pod can reach both listeners (18443 and 18445) from one source port, so a
+node-agent release after this chart's processor adds the listener port to the `conns` key (20
+bytes instead of 18). The processor learns its own listener port from the chart:
+`--listener-port` (`sandboxGateway.listenerPort`), and with the handoff `--ports-file` on the pod's color
+(`/run/kubescape-sandbox/ports.json`, written by the `handoff-ports` init container). It reads
+both key sizes and follows a map node-agent pins again. The flags are passed only to a processor
+that takes them (`sandboxGateway.processor.knowsListener`: unset, a release newer than v0.1.0
+from the default repository).
+
+Upgrade order: roll out a processor that reads both layouts on every cluster first, then the
+node-agent release that switches the key. A node-agent with the 20-byte key beside an older
+processor fails every redirected request (`connection_table_error`) until the processor is
+upgraded.
+
 ### Certificates
 
 The node controller gets its intermediate CA from the operator
