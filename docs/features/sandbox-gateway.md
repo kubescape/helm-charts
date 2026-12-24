@@ -32,6 +32,11 @@ It needs:
   reads the `sandboxPolicyGateway*` keys, including `sandboxPolicyGatewayProcessorGID` (an older
   one leaves its pins root's and the processor exits with "permission denied").
 
+The chart judges node-agent's tag (`nodeAgent.sandboxPolicy.image` and `controlRoot` required before v0.3.389,
+`startupTaint` needing v0.3.426) for any repository, so a mirror of an old release is still refused. A build
+versioned on its own line (a private `v0.0.x` tag) sets `nodeAgent.sandboxPolicy.privateBuild: true` to skip those
+comparisons.
+
 Rendering fails with a message naming the setting when the operator, operator image, admission
 controller, certificate strategy, Kubernetes version, image tag (a null tag counts as missing)
 Envoy memory limit or handoff image requirement is not met (a tag that is not a plain
