@@ -169,7 +169,45 @@ tests:
             name: SSL_CERT_DIR
             value: /my/certs
 
-  - it: mounts each key of the Secret when it can be read
+  - it: mounts each key of a readable Secret in operator and sets no SSL_CERT_DIR
+    template: operator/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr:
+            version: v1
+            resource: secrets
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata:
+            name: extra-certificates
+            namespace: kubescape
+          data: {cert1.pem: Zm9v}
+    set: *set
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "operator")].volumeMounts
+          content:
+            name: extra-ca-certificates
+            mountPath: /etc/ssl/certs/cert1.pem
+            subPath: cert1.pem
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "operator")].volumeMounts
+          content:
+            mountPath: /etc/ssl/extra-certs
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "operator")].env
+          content:
+            name: SSL_CERT_DIR
+          any: true
+
+  - it: mounts each key of a readable Secret in kubescape and sets no SSL_CERT_DIR
     template: kubescape/deployment.yaml
     capabilities:
       apiVersions:
@@ -187,28 +225,247 @@ tests:
           metadata:
             name: extra-certificates
             namespace: kubescape
-          data:
-            cert1.pem: Zm9v
-    set:
-      unittest: true
-      clusterName: kind-kind
-      global.extraCaCertificates.enabled: true
-      global.extraCaCertificates.secretName: extra-certificates
+          data: {cert1.pem: Zm9v}
+    set: *set
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].volumeMounts
+          path: spec.template.spec.containers[?(@.name == "kubescape")].volumeMounts
           content:
             name: extra-ca-certificates
             mountPath: /etc/ssl/certs/cert1.pem
             subPath: cert1.pem
       - notContains:
-          path: spec.template.spec.containers[0].volumeMounts
+          path: spec.template.spec.containers[?(@.name == "kubescape")].volumeMounts
+          content:
+            mountPath: /etc/ssl/extra-certs
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "kubescape")].env
+          content:
+            name: SSL_CERT_DIR
+          any: true
+
+  - it: mounts each key of a readable Secret in kubevuln and sets no SSL_CERT_DIR
+    template: kubevuln/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr:
+            version: v1
+            resource: secrets
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata:
+            name: extra-certificates
+            namespace: kubescape
+          data: {cert1.pem: Zm9v}
+    set: *set
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "kubevuln")].volumeMounts
+          content:
+            name: extra-ca-certificates
+            mountPath: /etc/ssl/certs/cert1.pem
+            subPath: cert1.pem
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "kubevuln")].volumeMounts
+          content:
+            mountPath: /etc/ssl/extra-certs
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "kubevuln")].env
+          content:
+            name: SSL_CERT_DIR
+          any: true
+
+  - it: mounts each key of a readable Secret in the kubevuln sbom-scanner and sets no SSL_CERT_DIR
+    template: kubevuln/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr:
+            version: v1
+            resource: secrets
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata:
+            name: extra-certificates
+            namespace: kubescape
+          data: {cert1.pem: Zm9v}
+    set: *set
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].volumeMounts
+          content:
+            name: extra-ca-certificates
+            mountPath: /etc/ssl/certs/cert1.pem
+            subPath: cert1.pem
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].volumeMounts
+          content:
+            mountPath: /etc/ssl/extra-certs
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].env
+          content:
+            name: SSL_CERT_DIR
+          any: true
+
+  - it: mounts each key of a readable Secret in synchronizer and sets no SSL_CERT_DIR
+    template: synchronizer/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr:
+            version: v1
+            resource: secrets
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata:
+            name: extra-certificates
+            namespace: kubescape
+          data: {cert1.pem: Zm9v}
+    set: *set
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "synchronizer")].volumeMounts
+          content:
+            name: extra-ca-certificates
+            mountPath: /etc/ssl/certs/cert1.pem
+            subPath: cert1.pem
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "synchronizer")].volumeMounts
+          content:
+            mountPath: /etc/ssl/extra-certs
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "synchronizer")].env
+          content:
+            name: SSL_CERT_DIR
+          any: true
+
+  - it: mounts each key of a readable Secret in node-agent and sets no SSL_CERT_DIR
+    template: node-agent/daemonset.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr:
+            version: v1
+            resource: secrets
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata:
+            name: extra-certificates
+            namespace: kubescape
+          data: {cert1.pem: Zm9v}
+    set: *set
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+          content:
+            name: extra-ca-certificates
+            mountPath: /etc/ssl/certs/cert1.pem
+            subPath: cert1.pem
+            readOnly: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+          content:
+            mountPath: /etc/ssl/extra-certs
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content:
+            name: SSL_CERT_DIR
+          any: true
+
+  - it: mounts each key of a readable Secret in the node-agent sbom-scanner and sets no SSL_CERT_DIR
+    template: node-agent/daemonset.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr:
+            version: v1
+            resource: secrets
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata:
+            name: extra-certificates
+            namespace: kubescape
+          data: {cert1.pem: Zm9v}
+    set: *set
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].volumeMounts
+          content:
+            name: extra-ca-certificates
+            mountPath: /etc/ssl/certs/cert1.pem
+            subPath: cert1.pem
+            readOnly: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].volumeMounts
+          content:
+            mountPath: /etc/ssl/extra-certs
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].env
+          content:
+            name: SSL_CERT_DIR
+          any: true
+
+  - it: uses the directory when the Secret has no data yet
+    template: kubescape/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    kubernetesProvider:
+      scheme:
+        "v1/Secret":
+          gvr:
+            version: v1
+            resource: secrets
+          namespaced: true
+      objects:
+        - kind: Secret
+          apiVersion: v1
+          metadata:
+            name: extra-certificates
+            namespace: kubescape
+          data: {}
+    set: *set
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "kubescape")].volumeMounts
           content:
             name: extra-ca-certificates
             mountPath: /etc/ssl/extra-certs
             readOnly: true
-      - notContains:
-          path: spec.template.spec.containers[0].env
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "kubescape")].env
           content:
             name: SSL_CERT_DIR
-          any: true
+            value: /etc/ssl/certs:/etc/ssl/extra-certs

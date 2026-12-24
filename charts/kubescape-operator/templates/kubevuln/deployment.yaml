@@ -1,6 +1,10 @@
 {{- $checksums := fromYaml (include "checksums" .) }}
 {{- $components := fromYaml (include "components" .) }}
 {{- if $components.kubevuln.enabled }}
+{{- $extraCaData := dict }}
+{{- if .Values.global.extraCaCertificates.enabled }}
+{{- $extraCaData = (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+{{- end }}
 {{- $no_proxy_envar_list := (include "no_proxy_envar_list" .) -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -79,7 +83,7 @@ spec:
 {{ toYaml .Values.kubevuln.resources | indent 12 }}
           env:
             {{- include "apiauth.serverEnv" . | nindent 12 }}
-            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" .Values.kubevuln.env) }}
+            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" $extraCaData "env" .Values.kubevuln.env) }}
             {{- . | nindent 12 }}
             {{- end }}
             {{- if .Values.kubevuln.resources.limits.memory }}
@@ -151,7 +155,7 @@ spec:
               subPath: ca-certificates.crt
 {{- end }}
 {{- if .Values.global.extraCaCertificates.enabled }}
-        {{- range $key, $value := (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+        {{- range $key, $value := $extraCaData }}
             - name: extra-ca-certificates
               mountPath: /etc/ssl/certs/{{ $key }}
               subPath: {{ $key }}
@@ -177,7 +181,7 @@ spec:
           resources:
 {{ toYaml .Values.kubevuln.sbomScanner.resources | indent 12 }}
           env:
-            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" list) }}
+            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" $extraCaData "env" list) }}
             {{- . | nindent 12 }}
             {{- end }}
             {{- if .Values.kubevuln.sbomScanner.resources.limits.memory }}
@@ -212,7 +216,7 @@ spec:
               subPath: ca-certificates.crt
 {{- end }}
 {{- if .Values.global.extraCaCertificates.enabled }}
-        {{- range $key, $value := (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+        {{- range $key, $value := $extraCaData }}
             - name: extra-ca-certificates
               mountPath: /etc/ssl/certs/{{ $key }}
               subPath: {{ $key }}

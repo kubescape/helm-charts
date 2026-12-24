@@ -222,7 +222,9 @@ from lookup, which finds nothing without cluster access (helm template, Argo CD)
 the Secret exists. The containers then mount the whole Secret at /etc/ssl/extra-certs, and
 this env var makes Go read that directory too. An SSL_CERT_DIR in "env" (the env list of
 the component) wins.
-Usage: {{ include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" .Values.<component>.env) }}
+"extraCaData" is the data of the Secret. The caller reads it once and uses it for the mounts
+too: a second lookup can give another result when the Secret changes during the render.
+Usage: {{ include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" $extraCaData "env" .Values.<component>.env) }}
 */}}
 {{- define "kubescape-operator.extraCaCertDirEnv" -}}
 {{- $custom := false }}
@@ -231,10 +233,8 @@ Usage: {{ include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values 
 {{- $custom = true }}
 {{- end }}
 {{- end }}
-{{- if and .Values.global.extraCaCertificates.enabled (not $custom) }}
-{{- if not (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+{{- if and .Values.global.extraCaCertificates.enabled (not $custom) (not .extraCaData) }}
 - name: SSL_CERT_DIR
   value: /etc/ssl/certs:/etc/ssl/extra-certs
-{{- end }}
 {{- end }}
 {{- end }}

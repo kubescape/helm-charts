@@ -2,6 +2,10 @@
 {{- $components := fromYaml (include "components" .) }}
 {{- $gates := fromYaml (include "capabilities.gates" .) }}
 {{- if $components.operator.enabled }}
+{{- $extraCaData := dict }}
+{{- if .Values.global.extraCaCertificates.enabled }}
+{{- $extraCaData = (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+{{- end }}
 {{- $no_proxy_envar_list := (include "no_proxy_envar_list" .) -}}
 {{- $offline := eq .Values.capabilities.kubescapeOffline "enable" -}}
 apiVersion: apps/v1
@@ -177,7 +181,7 @@ spec:
 {{ toYaml .Values.operator.resources | indent 12 }}
           env:
             {{- include "apiauth.serverEnv" . | nindent 12 }}
-            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "env" .Values.operator.env) }}
+            {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" $extraCaData "env" .Values.operator.env) }}
             {{- . | nindent 12 }}
             {{- end }}
             - name: KS_API_TOKEN_FILE
@@ -302,7 +306,7 @@ spec:
               subPath: ca-certificates.crt
             {{- end }}
             {{- if .Values.global.extraCaCertificates.enabled }}
-            {{- range $key, $value := (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+            {{- range $key, $value := $extraCaData }}
             - name: extra-ca-certificates
               mountPath: /etc/ssl/certs/{{ $key }}
               subPath: {{ $key }}
