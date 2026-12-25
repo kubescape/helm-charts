@@ -22,11 +22,17 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 prefix=""
 [ "$WRAPPER" = "--wrapper" ] && prefix="kubescape-operator."
 
+# Exercise the approved allowlist and projected API token without changing
+# the chart defaults used by clusters waiting for the GKE rollout.
+name="$(python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["metadata"]["name"])' < "$ALLOWLIST")"
+
 helm dependency build "$CHART" >/dev/null
 
 exec python3 "$HERE/allowlist-drift.py" \
   --chart "$CHART" --allowlist "$ALLOWLIST" ${WRAPPER:+$WRAPPER} \
   --set "${prefix}nodeAgent.gke.allowlist.enabled=true" \
+  --set "${prefix}nodeAgent.gke.allowlist.name=$name" \
+  --set "${prefix}nodeAgent.gke.allowlist.supportsApiToken=true" \
   --set "${prefix}server=api.example.com" \
   --set "${prefix}accessKey=00000000-0000-0000-0000-000000000000" \
   --set "${prefix}capabilities.malwareDetection=enable" \

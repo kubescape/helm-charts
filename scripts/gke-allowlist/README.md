@@ -6,7 +6,9 @@ Autopilot clusters. Background: [running the node-agent on GKE Autopilot](https:
 The approved allowlists live in ARMO's Google-managed (Gerrit) repo `gke-ap-allowlist/ARMO`. A copy of
 the merged `1.43-v2` allowlist is vendored under [`../../gke-allowlist/`](../../gke-allowlist/)
 so CI can check the chart against it without network/auth. The chart default remains `1.40-v2`
-until Google rolls out `1.43-v2`; merging an allowlist does not establish cluster availability.
+until Google rolls out `1.43-v2`. The drift check renders the name from the supplied allowlist
+and enables the projected API token mount for that check. A passing check does not establish
+cluster availability.
 
 ## Why this matters
 
