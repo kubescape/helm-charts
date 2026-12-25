@@ -4,9 +4,9 @@ Scripts for maintaining the GKE Autopilot **WorkloadAllowlists** that let the no
 Autopilot clusters. Background: [running the node-agent on GKE Autopilot](https://kubescape.io/docs/integrations/kubescape-integration-with-cloud-providers/running-armokubescape-node-agents-on-gke-autopilot-clusters/).
 
 The approved allowlists live in ARMO's Google-managed (Gerrit) repo `gke-ap-allowlist/ARMO`. A copy of
-the merged `1.41` allowlist is vendored under [`../../gke-allowlist/`](../../gke-allowlist/)
+the merged `1.43-v2` allowlist is vendored under [`../../gke-allowlist/`](../../gke-allowlist/)
 so CI can check the chart against it without network/auth. The chart default remains `1.40-v2`
-until Google rolls out `1.41`; merging an allowlist does not establish cluster availability.
+until Google rolls out `1.43-v2`; merging an allowlist does not establish cluster availability.
 
 ## Why this matters
 
@@ -30,7 +30,7 @@ gradual rollout). The release drift gate (below) catches that before release.
 ```bash
 # public kubescape chart
 scripts/gke-allowlist/check-drift.sh charts/kubescape-operator \
-  gke-allowlist/armo-kubescape-node-agent-1.41.yaml
+  gke-allowlist/armo-kubescape-node-agent-1.43-v2.yaml
 ```
 Exit 0 = covered; exit 2 = drift (the render needs something the allowlist lacks — the output names
 each missing env/mount/container).

@@ -30,11 +30,13 @@ release time instead of in the field.
 - **`scripts/gke-allowlist/build-allowlists.py`, `refresh-digests.py`** — allowlist-repo-side helpers
   (assemble allowlist files; append new node-agent image digests to the mutable `containerImageDigests`
   field). Documented in `scripts/gke-allowlist/README.md`.
-- **`gke-allowlist/armo-kubescape-node-agent-1.41.yaml`** — the merged allowlist from
-  [Gerrit change 18300](https://gke-ap-allowlist-review.googlesource.com/c/ARMO/+/18300),
-  vendored unchanged for offline CI. It permits the SBOM sidecar's `HTTPS_PROXY` and `no_proxy`
-  and the node-agent's `OTEL_METRICS_EXPORTER`. The chart default stays at `1.40-v2` until Google
-  rolls out `1.41`; updating the CI baseline does not change installed clusters.
+- **`gke-allowlist/armo-kubescape-node-agent-1.43-v2.yaml`** — the merged allowlist from
+  [Gerrit change 28300](https://gke-ap-allowlist-review.googlesource.com/c/ARMO/+/28300),
+  vendored unchanged for offline CI. Compared with `1.40-v2` it permits the SBOM sidecar's
+  `HTTPS_PROXY` and `no_proxy`, the node-agent's `OTEL_METRICS_EXPORTER`, the `CPU_LIMIT_MILLIS`
+  env var on node-agent and sbom-scanner, and the projected Kubescape API token mount, and it
+  drops the ClamAV container. The chart default stays at `1.40-v2` until Google rolls out
+  `1.43-v2`; updating the CI baseline does not change installed clusters.
 
 ## Release behavior
 
@@ -78,7 +80,7 @@ comment step to a `workflow_run`-triggered companion if the repo accepts fork PR
 
 ```bash
 scripts/gke-allowlist/check-drift.sh charts/kubescape-operator \
-  gke-allowlist/armo-kubescape-node-agent-1.41.yaml
+  gke-allowlist/armo-kubescape-node-agent-1.43-v2.yaml
 ```
 
 ## Limitation

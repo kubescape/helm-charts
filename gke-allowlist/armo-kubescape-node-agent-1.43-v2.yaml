@@ -2,15 +2,18 @@ apiVersion: auto.gke.io/v1
 kind: WorkloadAllowlist
 minGKEVersion: 1.32.0-gke.1000000
 metadata:
-  name: armo-kubescape-node-agent-1.41
+  name: armo-kubescape-node-agent-1.43-v2
   annotations:
     autopilot.gke.io/no-connect: "true"
 exemptions:
   # Node Agent monitors all processes/containers on the node, so it needs the host PID namespace.
   - autogke-disallow-hostnamespaces
-  # Node Agent needs write access to parts of the host (container runtime socket, eBPF fs) for eBPF.
+  # Node Agent mounts /run, /sys/kernel/debug, /sys/fs/bpf and /var/lib/kubelet writable; the
+  # reason for each is on its volume below.
   - autogke-no-write-mode-hostpath
-  # Node Agent needs SYS_ADMIN/SYS_PTRACE/NET_ADMIN/SYSLOG/SYS_RESOURCE/IPC_LOCK/NET_RAW for eBPF.
+  # Node Agent adds SYS_ADMIN, SYS_PTRACE, NET_ADMIN, SYSLOG, SYS_RESOURCE, IPC_LOCK and NET_RAW
+  # to the node-agent container (eBPF runtime threat detection). One reason per capability is
+  # given on the container's capabilities.add list below. The sbom-scanner container drops ALL.
   - autogke-default-linux-capabilities
   # Autoscaler mode adds a node.kubernetes.io/instance-type nodeSelector per node group;
   # Autopilot disallows that selector key without this exemption.
@@ -18,20 +21,6 @@ exemptions:
 matchingCriteria:
   hostPID: true
   containers:
-    - name: clamav
-      image: ^quay\.io/kubescape/klamav$
-      securityContext:
-        capabilities:
-          add:
-            - SYS_PTRACE
-      volumeMounts:
-        - mountPath: /var/lib/clamav-tmp
-          name: clamdb
-        - mountPath: /run/clamav
-          name: clamrun
-        - mountPath: /etc/clamav
-          name: etc
-          readOnly: true
     - name: sbom-scanner
       image: ^quay\.io/kubescape/node-agent$
       command:
@@ -47,6 +36,7 @@ matchingCriteria:
         - name: CLUSTER_NAME
         - name: HTTPS_PROXY
         - name: no_proxy
+        - name: CPU_LIMIT_MILLIS
       securityContext:
         capabilities:
           drop:
@@ -68,7 +58,6 @@ matchingCriteria:
         - name: KS_LOGGER_NAME
         - name: OTEL_COLLECTOR_SVC
         - name: OTEL_METRICS_EXPORTER
-        - name: CLAMAV_SOCKET
         - name: SBOM_SCANNER_SOCKET
         - name: SCANNER_MEMORY_LIMIT
         - name: NODE_NAME
@@ -78,6 +67,7 @@ matchingCriteria:
         - name: AGENT_VERSION
         - name: NodeName
         - name: IGNORERULEBINDINGS
+        - name: CPU_LIMIT_MILLIS
         # API_URL is set whenever .Values.server is configured (every backend-connected install).
         - name: API_URL
         # Conditional env from optional node-agent features (egress proxy / custom container
@@ -90,12 +80,26 @@ matchingCriteria:
       securityContext:
         capabilities:
           add:
+            # bpf() and perf_event_open for the eBPF tracers (no CAP_BPF/CAP_PERFMON is granted);
+            # fanotify_init(FAN_CLASS_CONTENT) to detect container starts by watching runc/crun
+            # execs; setns into pod network namespaces to attach socket filters; mounting tracefs.
             - SYS_ADMIN
+            # Read /proc/<pid>/{root,environ,ns/net,mountinfo} of host and container processes
+            # to map events to containers and read container files for SBOMs and malware hashes.
             - SYS_PTRACE
+            # Force a larger socket buffer for the container-start gatekeeper (SO_SNDBUFFORCE);
+            # attach cgroup/sockops eBPF programs when the opt-in sandbox gateway is enabled.
             - NET_ADMIN
+            # Read real kernel addresses from /proc/kallsyms to resolve kernel symbols used by
+            # the socket enricher.
             - SYSLOG
+            # Raise RLIMIT_MEMLOCK for eBPF maps on kernels older than 5.11.
             - SYS_RESOURCE
+            # mlockall() in the container-start gatekeeper so it cannot stall on page faults
+            # while it holds runc/crun execs.
             - IPC_LOCK
+            # Open AF_PACKET sockets in each pod network namespace and attach socket-filter eBPF
+            # programs to them (network, DNS and SSH detection).
             - NET_RAW
         privileged: false
       volumeMounts:
@@ -126,8 +130,6 @@ matchingCriteria:
         - mountPath: /boot
           name: boot
           readOnly: true
-        - mountPath: /clamav
-          name: clamrun
         - mountPath: /sbom-comm
           name: sbom-comm
         - mountPath: /etc/credentials
@@ -141,48 +143,74 @@ matchingCriteria:
           name: config
           readOnly: true
           subPath: config.json
+        # Audience-bound projected service-account token used to authenticate to the
+        # in-cluster Kubescape APIs (read-only, not a hostPath).
+        - mountPath: /var/run/secrets/kubescape.io/api-token
+          name: kubescape-api-token
+          readOnly: true
   securityContext:
     appArmorProfile:
       type: Unconfined
   volumes:
+    # Host root, mounted read-only at /host (HOST_ROOT): host /proc for process and
+    # container data, container root filesystems for SBOMs and file hashes, node config files.
+    # Read-only in both node-agent and sbom-scanner (Syft catalogs the host root filesystem).
     - hostPath:
         path: /
       name: host
+    # Kubelet root (KUBELET_ROOT). Writable: the seccomp profile service (on by default,
+    # capabilities.seccompProfileService) writes the per-workload seccomp profiles it
+    # generates to /var/lib/kubelet/seccomp, the directory the kubelet loads Localhost
+    # seccomp profiles from. Only that subdirectory is written; chart 1.43.0 mounts the
+    # whole kubelet root, and a later chart and allowlist will narrow it to /seccomp.
     - hostPath:
         path: /var/lib/kubelet
       name: kubeletdir
+    # Container runtime sockets (/run/containerd/containerd.sock, CRI-O) for container
+    # metadata. Writable so opt-in features can create their own sockets here (gVisor event
+    # receiver, sandbox gateway); connecting to the runtime socket does not need a writable mount.
     - hostPath:
         path: /run
       name: run
+    # Read-only. Mounted at /var so the default runtime socket paths under /var/run
+    # (CRI-O, Docker) resolve inside the container; nothing else under /var is used.
+    # Chart 1.43.0 mounts all of /var; a later chart and allowlist will narrow it to /var/run.
     - hostPath:
         path: /var
       name: var
+    # Read-only. cgroup v2 IDs to map eBPF events to containers, and container resource
+    # metrics.
     - hostPath:
         path: /sys/fs/cgroup
       name: cgroup
+    # Read-only. Fallback location of the kernel BTF (vmlinux) needed to load CO-RE eBPF
+    # programs when /sys/kernel/btf/vmlinux is missing.
     - hostPath:
         path: /lib/modules
       name: modules
+    # bpffs. Writable so opt-in enforcement can pin its eBPF maps and programs here and
+    # keep them across node-agent restarts.
     - hostPath:
         path: /sys/fs/bpf
       name: bpffs
+    # tracefs under debugfs: tracepoint IDs for attaching eBPF programs, and writes to
+    # kprobe_events on kernels without the kprobe PMU, which needs write access.
     - hostPath:
         path: /sys/kernel/debug
       name: debugfs
+    # Read-only. Fallback kernel BTF (/boot/vmlinux-*) and the kernel config check for
+    # CONFIG_DEBUG_INFO_BTF.
     - hostPath:
         path: /boot
       name: boot
     - name: data
     - name: profiles
+    # Not read or written: no container mounts this volume. Chart 1.43.0 still declares it
+    # in the pod's volumes, so the pod is only admitted if the allowlist lists it. A later
+    # chart drops the volume and the next allowlist version drops this entry.
     - hostPath:
         path: /
       name: host-filesystem
-    - name: clamdb
-    - name: clamrun
-    - configMap:
-        defaultMode: 420
-        name: clamav
-      name: etc
     - name: sbom-comm
     - name: sbom-scanner-tmp
     - name: cloud-secret
@@ -194,9 +222,16 @@ matchingCriteria:
         defaultMode: 420
         name: node-agent
       name: config
+    - name: kubescape-api-token
 containerImageDigests:
   - containerName: node-agent
     imageDigests:
+      # quay.io/kubescape/node-agent:v0.3.474
+      - 4ec3a8f5ebac6b4566c1cb0109e1d8fd20280720c656933f35d3c364cfe51543
+      # quay.io/kubescape/node-agent:v0.3.325
+      - f86ebdbbd92ff7e75fe92e08701a9eceed3ca6ea8e595752c320f4fa9f0cece7
+      # quay.io/kubescape/node-agent:v0.3.310
+      - 99152dbefd07e524418f682882ad300cb74821aaa4e42e6477c42a9fa4686e60
       # quay.io/kubescape/node-agent:v0.3.147
       - a457e95a15d7031ca2cb496a8e5f55a586b5c89cbfa53a3f104dde07b22ec72d
       # quay.io/kubescape/node-agent:v0.3.146
@@ -249,6 +284,12 @@ containerImageDigests:
       - 6731c347fea645da1c543dec0fc720a073bb4a5e5792f5374fe5f210dc6407b3
   - containerName: sbom-scanner
     imageDigests:
+      # quay.io/kubescape/node-agent:v0.3.474
+      - 4ec3a8f5ebac6b4566c1cb0109e1d8fd20280720c656933f35d3c364cfe51543
+      # quay.io/kubescape/node-agent:v0.3.325
+      - f86ebdbbd92ff7e75fe92e08701a9eceed3ca6ea8e595752c320f4fa9f0cece7
+      # quay.io/kubescape/node-agent:v0.3.310
+      - 99152dbefd07e524418f682882ad300cb74821aaa4e42e6477c42a9fa4686e60
       # quay.io/kubescape/node-agent:v0.3.147
       - a457e95a15d7031ca2cb496a8e5f55a586b5c89cbfa53a3f104dde07b22ec72d
       # quay.io/kubescape/node-agent:v0.3.146
