@@ -1,0 +1,27 @@
+suite: upgrade with --reuse-values
+templates:
+- validation/reuse-values/check.yaml
+tests:
+- it: renders nothing with the chart's own defaults
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: accepts a values file copied from an older chart
+  set:
+    chartDefaults:
+      "1.0.0": true
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: fails when the defaults come from a chart without the marker
+  set:
+    chartDefaults: null
+  asserts:
+  - failedTemplate:
+      errorPattern: reset-then-reuse-values
+- it: fails when the defaults come from another chart version
+  chart:
+    appVersion: 9.9.9
+  asserts:
+  - failedTemplate:
+      errorPattern: reset-then-reuse-values

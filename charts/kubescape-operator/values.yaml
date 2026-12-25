@@ -1,5 +1,10 @@
 # Default values for the Kubescape operator chart
 
+# Marks these defaults as belonging to this chart, so an upgrade with --reuse-values fails with instructions.
+# Not a setting. The key must match appVersion in Chart.yaml: replace it when that changes.
+chartDefaults:
+  "1.43.0": true
+
 # -- Overrides the name of the helm chart
 nameOverride: ""
 # -- Overrides the full name of the helm chart
@@ -430,8 +435,9 @@ global:
   # synchronizer and the operator accept only callers presenting a
   # service-account token (TokenReview) authorized by RBAC
   # (SubjectAccessReview). Enforced by the images this chart pins (operator
-  # v0.2.240, kubescape v4.0.20, kubevuln v0.3.578, synchronizer v0.0.175,
-  # node-agent v0.3.310 and later). Set enabled: false to turn the check off
+  # v0.2.307, kubescape v4.0.23, kubevuln v0.3.615, synchronizer v0.0.205,
+  # node-agent v0.3.310 and later). Use images containing this support when overriding tags.
+  # Set enabled: false to turn the check off
   # on every server. The chart also turns it off on its
   # own when nodeAgent.gke.allowlist is enabled with an allowlist that lacks
   # the token mount (nodeAgent.gke.allowlist.supportsApiToken: false).
@@ -470,7 +476,7 @@ kubescape:
   image:
     # -- source code: https://github.com/kubescape/kubescape/tree/master/httphandler (public repo)
     repository: quay.io/kubescape/kubescape
-    tag: v4.0.20
+    tag: v4.0.23
     pullPolicy: IfNotPresent
 
   nodeSelector:
@@ -541,7 +547,7 @@ operator:
   image:
     # -- source code: https://github.com/kubescape/operator
     repository: quay.io/kubescape/operator
-    tag: v0.2.240
+    tag: v0.2.307
     pullPolicy: IfNotPresent
 
   nodeSelector:
@@ -633,10 +639,10 @@ operator:
       #      assertion — the chart cannot verify an unreleased feature), and
       #   2. point operator.image.tag at a build from kubescape/operator#522 (or a
       #      later release that includes it). Every released version up to and
-      #      including v0.2.240 is verified NOT to read the variable, so any such
+      #      including v0.2.307 is verified NOT to read the variable, so any such
       #      released tag is rejected even when this flag is true; use a custom/dev
       #      tag or a release newer than that boundary. A digest pin is written
-      #      into the tag (v0.2.241@sha256:<64 lowercase hex>); the tag before "@"
+      #      into the tag (v0.2.308@sha256:<64 lowercase hex>); the tag before "@"
       #      is checked the same way, and a malformed digest is rejected.
       operatorSupportsClientCA: false
 
@@ -695,7 +701,7 @@ kubevuln:
     # -- source code: https://github.com/kubescape/kubevuln
     repository: quay.io/kubescape/kubevuln
     # Note: v0.3.571 and later support GCP, ECR, and Azure Workload Identity ambient ACR auth.
-    tag: v0.3.578
+    tag: v0.3.615
     pullPolicy: IfNotPresent
 
   nodeSelector:
@@ -823,7 +829,7 @@ storage:
   image:
     # -- source code: https://github.com/kubescape/storage
     repository: quay.io/kubescape/storage
-    tag: v0.0.382
+    tag: v0.0.451
     pullPolicy: IfNotPresent
 
   nodeSelector:
@@ -986,7 +992,7 @@ sandboxGateway:
   # mounts /var/run/netns and the link directory (/run/kubescape-sandbox/netns), and mounts the link directory read-write in node-agent (no privilege change).
   # Only symlink links work (containerd, CRI-O: named netns); node-agent's bind-mount fallback for runtimes without named netns needs Bidirectional propagation, which the chart does not set, and fails closed.
   # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort. Sandboxed pods should drop NET_RAW: on CNIs without source-IP anti-spoofing, a pod holding it could spoof a neighbour's IP and get its network namespace.
-  # Requires envoy.image to be the custom gateway Envoy image from sandbox-gateway#46 or later (static envoy-netns-launch, takes envoy args after --), not stock envoyproxy/envoy; rendering fails otherwise.
+  # Requires envoy.image to be the custom gateway Envoy image from sandbox-gateway#46 or later (static envoy-netns-launch, takes envoy args after --), such as quay.io/kubescape/sandbox-gateway-envoy:v0.1.0, not stock envoyproxy/envoy; rendering fails otherwise.
   netnsUpstream:
     # -- see above
     enabled: false
@@ -1008,8 +1014,7 @@ sandboxGateway:
     image:
       # -- source code: https://github.com/kubescape/sandbox-gateway
       repository: quay.io/kubescape/sandbox-gateway-node-controller
-      # Required when enabled; no release is published yet.
-      tag: ""
+      tag: v0.1.0
       pullPolicy: IfNotPresent
     resources:
       requests:
@@ -1022,8 +1027,7 @@ sandboxGateway:
     image:
       # -- source code: https://github.com/kubescape/sandbox-gateway
       repository: quay.io/kubescape/sandbox-gateway-processor
-      # Required when enabled; no release is published yet.
-      tag: ""
+      tag: v0.1.0
       pullPolicy: IfNotPresent
     # Extra env, after the OTEL_EVENTS_* entries of nodeAgent.env (an entry here wins by name). With an
     # OTEL_EVENTS_EXPORTER_ENDPOINT, the processor also mounts the cloud secret at /etc/credentials to upload.
@@ -1039,8 +1043,7 @@ sandboxGateway:
   drainHelper:
     image:
       repository: quay.io/kubescape/sandbox-gateway-drainctl
-      # Required when enabled; no release is published yet.
-      tag: ""
+      tag: v0.1.0
       pullPolicy: IfNotPresent
 
   # Resources of the dirs and drain-helper init containers.
@@ -1440,7 +1443,7 @@ nodeAgent:
   image:
     # -- source code: https://github.com/kubescape/node-agent
     repository: quay.io/kubescape/node-agent
-    tag: v0.3.438
+    tag: v0.3.474
     pullPolicy: IfNotPresent
 
   # Rolling update of the node-agent DaemonSets (the single DaemonSet, the
@@ -1795,7 +1798,7 @@ synchronizer:
   image:
     # -- source code: https://github.com/kubescape/synchronizer
     repository: quay.io/kubescape/synchronizer
-    tag: v0.0.175
+    tag: v0.0.205
     pullPolicy: IfNotPresent
   nodeSelector:
     kubernetes.io/os: linux
@@ -1876,7 +1879,7 @@ prometheusExporter:
   name: "prometheus-exporter"
   image:
     repository: quay.io/kubescape/prometheus-exporter
-    tag: v0.2.27
+    tag: v0.2.29
     pullPolicy: IfNotPresent
 
   nodeSelector:
