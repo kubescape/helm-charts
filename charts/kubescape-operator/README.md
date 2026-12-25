@@ -42,8 +42,8 @@ See [configuration, recovery, and ownership migration](../../docs/features/live-
 
 With `alertCRD.installDefault=true`, the chart installs a bundle of `Rules` and
 a `RuntimeRuleAlertBinding` for the selected scope. A rule needs both an enabled
-definition and a matching binding. Installing a new definition alone should
-leave the default alert volume unchanged.
+definition and a matching binding. The default bindings select a subset of
+the bundled rules.
 
 Both scopes leave these enabled detections out of the default binding. Review
 their effect on your workloads before selecting them in a separate binding.
@@ -51,7 +51,7 @@ their effect on your workloads before selecting them in a separate binding.
 | Rule IDs | What can add alerts |
 | --- | --- |
 | `R0040` | A familiar executable runs with arguments outside its learned profile. Arguments can vary between runs. |
-| `R1006` | A process other than `runc` uses `unshare` outside the profile. Container build tools can do this. |
+| `R1006` | A process calls `unshare` outside the learned profile and its parent process name (`event.pcomm`) differs from `runc`. |
 | `R2002`–`R2004` | Admission events for pods using host namespaces, elevated privileges or sensitive host paths. Infrastructure agents can request these settings. |
 | `R2005`–`R2006` | Admission events for cluster-admin grants or powerful RBAC roles, including those created during installation. |
 
