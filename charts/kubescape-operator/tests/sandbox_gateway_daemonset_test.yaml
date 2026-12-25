@@ -1213,3 +1213,18 @@ tests:
   asserts:
   - failedTemplate:
       errorPattern: requires node-agent, which runs the connector
+- it: with keepConnector and netnsUpstream off, the gateway has no netns shim (off, step one)
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.keepConnector: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --netns-upstream
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].env
+      content:
+        name: SANDBOX_GATEWAY_NETNS_UPSTREAM
+        value: "true"

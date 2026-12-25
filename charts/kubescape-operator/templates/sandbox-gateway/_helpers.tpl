@@ -7,6 +7,11 @@
 {{- if and (include "sandboxGateway.enabled" .) (dig "netnsUpstream" "enabled" false .Values.sandboxGateway) }}true{{- end }}
 {{- end }}
 
+{{/* node-agent runs the connector: with netnsUpstream on, or with keepConnector while the gateways roll off it. */}}
+{{- define "sandboxGateway.netnsConnector" -}}
+{{- if and (include "sandboxGateway.enabled" .) (or (dig "netnsUpstream" "enabled" false .Values.sandboxGateway) (dig "netnsUpstream" "keepConnector" false .Values.sandboxGateway)) }}true{{- end }}
+{{- end }}
+
 {{/* The release version "X.Y.Z" of an image whose version the chart can read, else "": the default repository
 (a mirror or another build has versions of its own), and a tag "vX.Y.Z", with any "-suffix" (a release candidate)
 or "@digest" dropped. Takes (list repository defaultRepository tag). */}}
@@ -121,16 +126,16 @@ sandbox-gateway-root-ca
 {{- $naTag := regexReplaceAll "-.*$" (regexReplaceAll "@.*$" (toString .Values.nodeAgent.image.tag) "") "" }}
 {{- /* Any repository (a mirror of a kubescape release has no netns-connector before it); a build versioned
      on its own line opts out with nodeAgent.sandboxPolicy.privateBuild. */}}
-{{- if and (dig "netnsUpstream" "enabled" false $gw) (ne (toString (dig "sandboxPolicy" "privateBuild" false (default dict .Values.nodeAgent))) "true") (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $naTag) (semverCompare "<0.3.488" $naTag) }}
-{{- fail (printf "sandboxGateway.netnsUpstream.enabled requires a node-agent image with netns-connector, newer than v0.3.487 (got nodeAgent.image.tag %s; a build versioned on its own line sets nodeAgent.sandboxPolicy.privateBuild)" (toString .Values.nodeAgent.image.tag)) }}
+{{- if and (include "sandboxGateway.netnsConnector" .) (ne (toString (dig "sandboxPolicy" "privateBuild" false (default dict .Values.nodeAgent))) "true") (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $naTag) (semverCompare "<0.3.488" $naTag) }}
+{{- fail (printf "sandboxGateway.netnsUpstream.enabled (or keepConnector) requires a node-agent image with netns-connector, newer than v0.3.487 (got nodeAgent.image.tag %s; a build versioned on its own line sets nodeAgent.sandboxPolicy.privateBuild)" (toString .Values.nodeAgent.image.tag)) }}
 {{- end }}
-{{- if and (dig "netnsUpstream" "enabled" false $gw) (not (fromYaml (include "components" .)).nodeAgent.enabled) }}
-{{- fail "sandboxGateway.netnsUpstream.enabled requires node-agent, which runs the connector: enable one of the capabilities that deploy it (relevancy, runtimeObservability, networkPolicyService, runtimeDetection, malwareDetection, nodeProfileService, seccompProfileService, sandboxSeccomp)" }}
+{{- if and (include "sandboxGateway.netnsConnector" .) (not (fromYaml (include "components" .)).nodeAgent.enabled) }}
+{{- fail "sandboxGateway.netnsUpstream.enabled (or keepConnector) requires node-agent, which runs the connector: enable one of the capabilities that deploy it (relevancy, runtimeObservability, networkPolicyService, runtimeDetection, malwareDetection, nodeProfileService, seccompProfileService, sandboxSeccomp)" }}
 {{- end }}
-{{- if and (dig "netnsUpstream" "enabled" false $gw) (not (dig "sandboxPolicy" "enabled" false (default dict .Values.nodeAgent))) }}
-{{- fail "sandboxGateway.netnsUpstream.enabled requires nodeAgent.sandboxPolicy.enabled (node-agent guards the connector only with it)" }}
+{{- if and (include "sandboxGateway.netnsConnector" .) (not (dig "sandboxPolicy" "enabled" false (default dict .Values.nodeAgent))) }}
+{{- fail "sandboxGateway.netnsUpstream.enabled (or keepConnector) requires nodeAgent.sandboxPolicy.enabled (node-agent guards the connector only with it)" }}
 {{- end }}
-{{- if and (dig "netnsUpstream" "enabled" false $gw) (not (dig "netnsUpstream" "connector" "resources" "limits" "memory" "" $gw)) }}
+{{- if and (include "sandboxGateway.netnsConnector" .) (not (dig "netnsUpstream" "connector" "resources" "limits" "memory" "" $gw)) }}
 {{- fail "sandboxGateway.netnsUpstream.connector.resources.limits.memory is required (every upstream socket's buffers are charged to the connector)" }}
 {{- end }}
 {{- if and (eq (toString $gw.updateStrategy.maxSurge) "0") (eq (toString $gw.updateStrategy.maxUnavailable) "0") }}

@@ -190,7 +190,7 @@ Parameters:
 {{ list $mount | toYaml | trim }}
 {{- end }}
 {{- end }}
-{{- if include "sandboxGateway.netnsUpstream" . }}
+{{- if include "sandboxGateway.netnsConnector" . }}
 {{- /* Symlink links need no propagation. /var/run/netns is read through /host. */}}
 - name: sandbox-gateway-netns-links
   mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
@@ -447,7 +447,7 @@ Parameters:
     - key: namespaceFilters.json
       path: namespaceFilters.json
 {{- end }}
-{{- if include "sandboxGateway.netnsUpstream" . }}
+{{- if include "sandboxGateway.netnsConnector" . }}
 - name: sandbox-gateway-netns-links
   hostPath:
     path: {{ include "sandboxGateway.netnsLinkDir" . }}
@@ -636,7 +636,7 @@ containers:
 {{ include "node-agent.sbomScannerContainer" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list) | trim | nindent 0 }}
 {{- end }}
 {{ include "node-agent.container" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
-{{- if include "sandboxGateway.netnsUpstream" . }}
+{{- if include "sandboxGateway.netnsConnector" . }}
 {{ include "node-agent.netnsConnectorContainer" . | trim | nindent 0 }}
 {{- end }}
 nodeSelector:

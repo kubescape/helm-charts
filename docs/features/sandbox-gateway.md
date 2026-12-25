@@ -372,8 +372,8 @@ enabled capability deploys node-agent (nothing would run the connector); a build
 line opts out with `nodeAgent.sandboxPolicy.privateBuild` (the same opt-out as node-agent's
 other version minimums). The minimum follows the node-agent release that carries the connector.
 
-Rollout: one chart upgrade rolls node-agent (with the connector) and the gateway together, and
-nothing has to order them:
+Rollout: turning it on takes one chart upgrade, which rolls node-agent (with the connector) and the
+gateway together, and nothing has to order them. Turning it off takes two upgrades (below):
 
 - Turning it on: a new gateway pod's Envoy starts only once its node's connector serves
   (`run-envoy.sh` waits on `netns-connector-check`, which asks the connector over its socket), so
@@ -388,8 +388,19 @@ nothing has to order them:
   and the policy's `onUnavailable` applies as for any gateway outage (`allow` pods go direct,
   `deny` pods fail). With `maxSurge: 0` (the escape hatch) a node has no gateway while the new
   pod waits for the connector.
-- Turning it off: the new gateway pod needs no connector and is ready at once; the previous one's
-  netns connections opened after its node's connector is gone fail closed while it drains.
+- **Off, step one:** set `netnsUpstream.enabled: false` and `netnsUpstream.keepConnector: true`.
+  The gateway pods roll off the netns shim (each new pod needs no connector and is ready at once),
+  while node-agent keeps the connector and its netns keys, so a gateway pod that still has the shim
+  keeps working on every node.
+- **Off, step two:** only once every gateway pod has rolled (no pod of the DaemonSet still runs
+  `--netns-upstream`), set `keepConnector: false`. node-agent then drops the connector. Do not do
+  this in the same upgrade as step one.
+- Off in one upgrade (`enabled: false` without `keepConnector`), and a `helm rollback` to a release
+  before the option: the two DaemonSets roll out separately. On a node where node-agent is replaced
+  first, the old gateway pod still has the shim but no connector, so its new netns connections fail
+  closed (never direct) until the gateway rollout reaches that node, one node at a time. node-agent
+  does not count the gateway down for this (with the option off it guards no connector), so the
+  policy's `onUnavailable` does not apply: `allow` pods fail too in that window.
 
 `run-envoy.sh` always passes `--disable-hot-restart`, so the chart does not pass it again.
 

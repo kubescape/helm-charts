@@ -621,3 +621,37 @@ tests:
   asserts:
   - exists:
       path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: with keepConnector and netnsUpstream off, node-agent keeps the connector and the netns keys
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.keepConnector: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+      content:
+        name: sandbox-gateway-netns-links
+        mountPath: /run/kubescape-sandbox/netns
+- it: with keepConnector and netnsUpstream off, node-agent's config keeps the netns keys
+  template: node-agent/configmap.yaml
+  set:
+    sandboxGateway.netnsUpstream.keepConnector: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"sandboxPolicyGatewayNetnsUpstream": true,'
+- it: keepConnector does nothing with the gateway disabled
+  template: node-agent/daemonset.yaml
+  set:
+    capabilities.sandboxGateway: disable
+    sandboxGateway.netnsUpstream.keepConnector: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
