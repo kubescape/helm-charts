@@ -64,9 +64,10 @@ spec:
     {{- /* host:port or http(s)://host[:port][/prefix] */}}
     {{- $defaultPort := ternary "443" "80" (hasPrefix "https://" (lower .)) }}
     {{- $host := regexReplaceAll "[/?#].*$" (regexReplaceAll "^[a-zA-Z]+://" . "") "" }}
-    {{- $port := regexFind ":-?[0-9]+$" $host | trimPrefix ":" | default $defaultPort | atoi }}
+    {{- $rawPort := regexFind ":-?[0-9]+$" $host | trimPrefix ":" | default $defaultPort }}
+    {{- $port := atoi $rawPort }}
     {{- if or (lt $port 1) (gt $port 65535) }}
-    {{- fail (printf "%s.alertManagerExporterUrls: port %d must be between 1 and 65535" $exporterPath $port) }}
+    {{- fail (printf "%s.alertManagerExporterUrls: port %s must be between 1 and 65535" $exporterPath $rawPort) }}
     {{- end }}
     {{- $alertmanagerPorts = append $alertmanagerPorts $port }}
     {{- end }}
@@ -80,9 +81,10 @@ spec:
         {{- end }}
     {{- end }}
     {{- with regexFind ":-?[0-9]+$" ($exporters.syslogexporterurl | default "" | trimSuffix "/") }}
-    {{- $port := trimPrefix ":" . | atoi }}
+    {{- $rawPort := trimPrefix ":" . }}
+    {{- $port := atoi $rawPort }}
     {{- if or (lt $port 1) (gt $port 65535) }}
-    {{- fail (printf "%s.syslogExporterURL: port %d must be between 1 and 65535" $exporterPath $port) }}
+    {{- fail (printf "%s.syslogExporterURL: port %s must be between 1 and 65535" $exporterPath $rawPort) }}
     {{- end }}
     # Alerts to the syslogExporterURL of node-agent. SYSLOG_PROTOCOL can select either protocol.
     - ports:
