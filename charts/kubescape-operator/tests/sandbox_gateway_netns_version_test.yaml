@@ -1,0 +1,71 @@
+suite: Sandbox gateway netns connector, node-agent version (full chart renders)
+capabilities:
+  majorVersion: 1
+  minorVersion: 33
+  apiVersions:
+  - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  capabilities.sandboxGateway: enable
+  sandboxGateway.nodeController.image.tag: v0.0.1
+  sandboxGateway.processor.image.tag: v0.0.1
+  sandboxGateway.drainHelper.image.tag: v0.0.1
+  operator.image.tag: v0.2.280
+  nodeAgent.sandboxPolicy.enabled: true
+  sandboxGateway.netnsUpstream.enabled: true
+  sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+tests:
+- it: refuses an old kubescape release from its own repository
+  set:
+    nodeAgent.image.repository: quay.io/kubescape/node-agent
+    nodeAgent.image.tag: v0.3.487
+  asserts:
+  - failedTemplate:
+      errorPattern: requires a node-agent image with netns-connector
+- it: refuses a mirror of an old kubescape release (it has no netns-connector either)
+  set:
+    nodeAgent.image.repository: registry.example/node-agent
+    nodeAgent.image.tag: v0.3.487
+  asserts:
+  - failedTemplate:
+      errorPattern: requires a node-agent image with netns-connector
+- it: renders a mirror of a release with the connector
+  set:
+    nodeAgent.image.repository: registry.example/node-agent
+    nodeAgent.image.tag: v0.3.999
+  template: node-agent/daemonset.yaml
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].image
+      value: registry.example/node-agent:v0.3.999
+- it: renders an opted-in private build on its own version line, without sandboxPolicy.image or controlRoot
+  set:
+    nodeAgent.image.repository: example.com/downstream/node-agent
+    nodeAgent.image.tag: v0.0.5
+    nodeAgent.sandboxPolicy.privateBuild: true
+  template: node-agent/daemonset.yaml
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].image
+      value: example.com/downstream/node-agent:v0.0.5
+- it: refuses the same private build without the opt-out
+  set:
+    nodeAgent.image.repository: example.com/downstream/node-agent
+    nodeAgent.image.tag: v0.0.5
+  asserts:
+  - failedTemplate:
+      errorPattern: requires a node-agent image with netns-connector
+- it: keepConnector still needs a node-agent with the connector (off, step one)
+  set:
+    sandboxGateway.netnsUpstream.enabled: false
+    sandboxGateway.netnsUpstream.keepConnector: true
+    nodeAgent.image.repository: quay.io/kubescape/node-agent
+    nodeAgent.image.tag: v0.3.487
+  asserts:
+  - failedTemplate:
+      errorPattern: requires a node-agent image with netns-connector

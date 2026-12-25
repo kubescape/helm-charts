@@ -36,6 +36,264 @@ tests:
     asserts:
       - notMatchRegexRaw:
           pattern: synchronizer
+  - it: lets node-agent reach the configured Alertmanager and syslog exporters
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls:
+        - alertmanager-operated.monitoring.svc.cluster.local:9093
+        - alertmanager-main.monitoring.svc.cluster.local:9093
+        - alertmanager.example.com
+      nodeAgent.config.syslogExporterURL: syslog.logging.svc.cluster.local:5514
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+              - port: 80
+                protocol: TCP
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5514
+                protocol: UDP
+              - port: 5514
+                protocol: TCP
+  - it: reads exporter ports with a leading zero as decimal
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls:
+        - alertmanager.example.com:09093
+      nodeAgent.config.syslogExporterURL: syslog.logging.svc.cluster.local:05514
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5514
+                protocol: UDP
+              - port: 5514
+                protocol: TCP
+  - it: accepts the Alertmanager exporters as one comma-separated string
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls: alertmanager.example.com:9093,alertmanager-2.example.com:9094
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+              - port: 9094
+                protocol: TCP
+  - it: reads the exporter ports from URLs with a scheme and a path
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls:
+        - http://alertmanager.monitoring.svc.cluster.local:9093/
+        - https://alertmanager.example.com:9443/team-a
+        - https://alertmanager.example.com
+        - http://alertmanager.example.com/team-a
+        - https://alertmanager.example.com:9444?tenant=team-a
+      nodeAgent.config.syslogExporterURL: tcp://syslog.logging.svc.cluster.local:5514/
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+              - port: 9443
+                protocol: TCP
+              - port: 443
+                protocol: TCP
+              - port: 80
+                protocol: TCP
+              - port: 9444
+                protocol: TCP
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5514
+                protocol: UDP
+              - port: 5514
+                protocol: TCP
+  - it: opens the ports of nodeAgent.config.extra.exporters instead of the ones it replaces
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls:
+        - old-alertmanager.example.com:9093
+      nodeAgent.config.syslogExporterURL: old-syslog.example.com:514
+      nodeAgent.config.extra.exporters:
+        alertManagerExporterUrls:
+          - new-alertmanager.example.com:9094
+        syslogExporterURL: new-syslog.example.com:5514
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9094
+                protocol: TCP
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 5514
+                protocol: UDP
+              - port: 5514
+                protocol: TCP
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 514
+                protocol: UDP
+              - port: 514
+                protocol: TCP
+      - lengthEqual:
+          path: spec.egress
+          count: 4
+  - it: opens no port for a managed exporter that nodeAgent.config.extra.exporters leaves out
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls:
+        - old-alertmanager.example.com:9093
+      nodeAgent.config.syslogExporterURL: old-syslog.example.com:514
+      # node-agent reads the keys without looking at the case
+      nodeAgent.config.extra.Exporters:
+        alertmanagerExporterURLs:
+          - new-alertmanager.example.com:9094
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9094
+                protocol: TCP
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 514
+                protocol: UDP
+              - port: 514
+                protocol: TCP
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+  - it: opens no exporter port when nodeAgent.config.extra.exporters is empty
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls:
+        - old-alertmanager.example.com:9093
+      nodeAgent.config.syslogExporterURL: old-syslog.example.com:514
+      nodeAgent.config.extra.exporters: {}
+    asserts:
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 514
+                protocol: UDP
+              - port: 514
+                protocol: TCP
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+  - it: keeps the managed exporter ports when nodeAgent.config.extra sets something else
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls:
+        - old-alertmanager.example.com:9093
+      nodeAgent.config.syslogExporterURL: old-syslog.example.com:514
+      nodeAgent.config.extra.hostNetworkSensorEnabled: true
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 9093
+                protocol: TCP
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 514
+                protocol: UDP
+              - port: 514
+                protocol: TCP
+  - it: gives node-agent no exporter rule when no exporter is configured
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
   - it: lets kubevuln reach the API server like every other component
     template: kubevuln/networkpolicy.yaml
     set:

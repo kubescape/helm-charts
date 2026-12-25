@@ -149,7 +149,7 @@ component may then reach:
 - the HTTPS proxy (`httpsProxyIP`/`httpsProxyPort`) when `global.httpsProxy` is set;
 - what the component needs on top: port 443 for the backend, registries, the Grype database and
   the chart repository (kubescape, kubevuln, operator, synchronizer, auto-updater), the cloud metadata service (kubescape, operator),
-  kubescape, kubevuln and the synchronizer (operator), the synchronizer, the OTLP ports 4317/4318 and, with `capabilities.sandboxGateway`, the gateway health port `sandboxGateway.healthPort` (node-agent),
+  kubescape, kubevuln and the synchronizer (operator), the synchronizer, the ports of `nodeAgent.config.alertManagerExporterUrls` and `nodeAgent.config.syslogExporterURL` (or of `nodeAgent.config.extra.exporters`, which replaces both), the OTLP ports 4317/4318 and, with `capabilities.sandboxGateway`, the gateway health port `sandboxGateway.healthPort` (node-agent),
   grype-offline-db (kubevuln).
 
 When `helm template` or a GitOps tool renders the chart without cluster access, the lookup returns
@@ -160,6 +160,48 @@ nothing; set `apiServerPort` to your API server's endpoint port
 Leave `apiServerIP` empty on Cilium (including GKE Dataplane V2) when kube-apiserver runs on the
 cluster's own nodes: Cilium does not match node addresses with `ipBlock`, so pinning the IP would
 block egress to the API server.
+
+### Registries on another port than 443
+
+`createEgressRules` opens port 443 to any destination, so registries on 443 work. For a registry on
+another port, name the destinations in `global.networkPolicy.registryEgressTo`, a list of
+NetworkPolicyPeer entries:
+
+```yaml
+global:
+  networkPolicy:
+    createEgressRules: true
+    registryEgressTo:
+      # a registry outside the cluster
+      - ipBlock:
+          cidr: 10.20.0.15/32
+      # a registry in the cluster
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: harbor
+```
+
+kubevuln and the operator may then reach these peers on the ports of
+`imageScanning.privateRegistries.credentials` (80 for `insecure: true` without a port). kubevuln also
+gets the ports of `kubevuln.config.proxyRegistryMap` and `kubevuln.config.grypeDbListingURL`. Each
+port is allowed to each peer. Most CNIs check egress after the Service DNAT, so when a Service maps
+its port to another pod port, add a policy of your own for the pod port.
+
+Empty (the default) adds no rule, also when the values above name another port. The chart does not
+open such a port to every destination on its own: policies only add permissions, so that rule would
+also cancel a pin such as `apiServerIP` on the same port. To accept that and allow any destination,
+write it out:
+
+```yaml
+    registryEgressTo:
+      - ipBlock:
+          cidr: 0.0.0.0/0
+      - ipBlock:
+          cidr: ::/0
+```
+
+Some CNIs, Cilium for example, do not match pods or cluster nodes with `ipBlock`. Use a selector for
+a registry in the cluster. Any other registry needs a policy of your own.
 
 ## Values
 
@@ -172,6 +214,7 @@ block egress to the API server.
 | `kubescape.networkPolicy.prometheusIngressFrom` | `[]` | NetworkPolicyPeer list that narrows the metrics scrape ingress; empty keeps it unrestricted (from anywhere) |
 | `global.networkPolicy.apiServerPort` | `443` | kube-apiserver port for the egress rules, merged with the looked-up endpoint ports |
 | `global.networkPolicy.httpsProxyIP` | `""` | Pin the proxy egress rule to this IP (optional; destination left open if empty) |
+| `global.networkPolicy.registryEgressTo` | `[]` | NetworkPolicyPeer list kubevuln and the operator may reach on the configured registry ports other than 443; empty adds no rule |
 | `global.networkPolicy.httpsProxyPort` | `""` | Proxy port for egress rules; derived from `global.httpsProxy` when unset |
 
 ## Troubleshooting
