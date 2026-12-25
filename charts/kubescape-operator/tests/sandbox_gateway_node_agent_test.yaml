@@ -302,6 +302,38 @@ tests:
   - matchRegex:
       path: data["config.json"]
       pattern: '"sandboxPolicyGatewayNetnsUpstream": true,\s*"sandboxPolicyGatewayNetnsLinkDir": "/run/kubescape-sandbox/netns",\s*"sandboxPolicyGatewayNetnsConnectorContainer": "netns-connector",'
+- it: IPv6 is off by default
+  template: node-agent/configmap.yaml
+  asserts:
+  - notMatchRegex:
+      path: data["config.json"]
+      pattern: sandboxPolicyGatewayIPv6
+- it: with ipv6, writes sandboxPolicyGatewayIPv6
+  template: node-agent/configmap.yaml
+  set:
+    sandboxGateway.ipv6.enabled: true
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"sandboxPolicyGatewayIPv6": true,'
+- it: values without the ipv6 map (helm upgrade --reuse-values from an older chart) render without the key
+  template: node-agent/configmap.yaml
+  set:
+    sandboxGateway.ipv6: null
+  asserts:
+  - notFailedTemplate: {}
+  - notMatchRegex:
+      path: data["config.json"]
+      pattern: sandboxPolicyGatewayIPv6
+- it: ipv6 does nothing with the gateway disabled
+  template: node-agent/configmap.yaml
+  set:
+    capabilities.sandboxGateway: disable
+    sandboxGateway.ipv6.enabled: true
+  asserts:
+  - notMatchRegex:
+      path: data["config.json"]
+      pattern: sandboxPolicyGatewayIPv6
 - it: with netnsUpstream off, node-agent keeps its privilege setting and has no link mount
   template: node-agent/daemonset.yaml
   asserts:

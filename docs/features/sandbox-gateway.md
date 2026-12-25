@@ -516,6 +516,15 @@ NetworkPolicy does not apply to host-network pods):
 - `sandboxPolicyGatewayProxyAllowedDestinations` from `outboundLimit.allowedDestinations`:
   exceptions inside the denied ranges, such as NodeLocal DNSCache (`169.254.20.10:53`).
 
+With `sandboxGateway.ipv6.enabled`, node-agent's config also gets `sandboxPolicyGatewayIPv6: true`.
+node-agent then redirects a bound pod's real IPv6 destinations to the gateway's IPv6 listener: the
+node's first InternalIP of the IPv6 family that is not link-local, on `listenerPort`. Envoy already
+listens on `[::]` when the node has IPv6, so the gateway needs no other setting. Off (the default),
+node-agent refuses real IPv6 from bound pods with EPERM, and clients fall back to IPv4. Turn it on
+for dual-stack nodes. node-agent still needs the node's IPv4 InternalIP to start the gateway, so
+IPv6-only nodes are not supported, and the IPv6 redirect needs an IPv6 InternalIP that is not
+link-local.
+
 With the capability on, a `sandboxPolicyGateway*` key in `nodeAgent.config.extra` fails
 rendering, since the chart writes those keys itself.
 
