@@ -45,9 +45,14 @@ differ enough to break the render outright: Helm ≤ 3.10 is built with Go < 1.1
 on the default `version: latest` — without a token it can't resolve "latest" and silently installs
 v3.9.0.
 
-## When the drift gate fails on a release
+## Handling drift on a release
 
-### If the failure is digest-only (`CLASS: digest-only`)
+### Digest updates (`CLASS: digest-only`)
+
+The release gate checks the workload spec. To check image digests separately, run
+`allowlist-drift.py` with `--check-digests` and the same chart and values. This requires
+`skopeo` and registry access. A digest-only result exits 0.
+
 `containerImageDigests` is mutable on approved allowlists, so no new allowlist version is required:
 1. Run `scripts/gke-allowlist/refresh-digests.py -t <tag> --apply gke-allowlist/*.yaml` (e.g. `-t v0.3.285`; omit `-t` to discover recent releases, or point `$GKE_ALLOWLIST_REPO` to your allowlist checkout) to append the new digests.
 2. Push the updated allowlist to Gerrit (`refs/for/main`) and update the vendored copy under `gke-allowlist/`.
