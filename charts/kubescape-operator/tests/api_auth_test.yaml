@@ -382,7 +382,7 @@ tests:
             value: "true"
         template: operator/deployment.yaml
 
-  - it: the approved GKE allowlist supports the API token and SBOM scanner proxy together
+  - it: renders the API token, SBOM proxy and both CPU limits in GKE allowlist mode
     set:
       unittest: true
       clusterName: kind-kind
@@ -395,6 +395,7 @@ tests:
       capabilities.nodeSbomGeneration: enable
       nodeAgent.sbomScanner.enabled: true
       global.httpsProxy: http://proxy.example:3128
+      global.noProxy: registry.internal.example
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "sbom-scanner")].env
@@ -402,11 +403,22 @@ tests:
             name: HTTPS_PROXY
             value: http://proxy.example:3128
         template: node-agent/daemonset.yaml
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].env[?(@.name == "no_proxy")].value
+          pattern: '(^|,)registry[.]internal[.]example(,|$)'
+        template: node-agent/daemonset.yaml
       - contains:
           path: spec.template.spec.containers[?(@.name == "sbom-scanner")].env
-          content:
-            name: no_proxy
-            value: "kubescape,kubevuln,node-agent,operator,kubernetes.default.svc.*,$(KUBERNETES_SERVICE_HOST)"
+          content: &cpuLimit
+            name: CPU_LIMIT_MILLIS
+            valueFrom:
+              resourceFieldRef:
+                resource: limits.cpu
+                divisor: 1m
+        template: node-agent/daemonset.yaml
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content: *cpuLimit
         template: node-agent/daemonset.yaml
       - contains:
           path: spec.template.spec.volumes
