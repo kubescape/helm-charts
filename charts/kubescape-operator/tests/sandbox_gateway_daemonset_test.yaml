@@ -858,6 +858,18 @@ tests:
   - equal:
       path: spec.template.spec.nodeSelector
       value: {kubernetes.io/os: linux}
+- it: names the Envoy ConfigMap per content, so a pod's containers restart with their own generation's files
+  template: sandbox-gateway/configmap.yaml
+  asserts:
+  - matchRegex:
+      path: metadata.name
+      pattern: '^sandbox-gateway-envoy-[0-9a-f]{10}$'
+- it: mounts the Envoy ConfigMap of its own generation (the snapshot pins it to the rendered ConfigMap's name)
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.volumes[?(@.name == "envoy-config")].configMap.name
+      pattern: '^sandbox-gateway-envoy-[0-9a-f]{10}$'
 - it: ships the Envoy bootstrap and the heap-limit start script
   template: sandbox-gateway/configmap.yaml
   asserts:
@@ -1014,10 +1026,12 @@ tests:
         hostPath:
           path: /var/run/netns
           type: DirectoryOrCreate
-- it: with netnsUpstream, gives Envoy SYS_ADMIN and the netns env, and keeps it non-root
+- it: with netnsUpstream, Envoy keeps no capability and gets the netns env
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
   - equal:
@@ -1025,11 +1039,10 @@ tests:
       value:
         runAsUser: 101
         runAsGroup: 101
-        allowPrivilegeEscalation: true
+        allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
         capabilities:
           drop: ["ALL"]
-          add: ["SYS_ADMIN"]
   - contains:
       path: spec.template.spec.containers[?(@.name == "envoy")].env
       content:
@@ -1038,10 +1051,49 @@ tests:
   - notContains:
       path: spec.template.spec.containers[?(@.name == "envoy")].args
       content: --disable-hot-restart
+- it: runs every container on RuntimeDefault without netnsUpstream
+  template: sandbox-gateway/daemonset.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.securityContext.seccompProfile
+      value:
+        type: RuntimeDefault
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.seccompProfile
+- it: with netnsUpstream, every container runs on node-agent's native-only seccomp profiles
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - equal:
+      path: spec.template.spec.securityContext.seccompProfile
+      value:
+        type: Localhost
+        localhostProfile: kubescape.io/sandbox-gateway.json
+  # BPF stays in the processor's bounding set: its profile allows bpf(2).
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "processor")].securityContext.seccompProfile
+      value:
+        type: Localhost
+        localhostProfile: kubescape.io/sandbox-gateway-bpf.json
+  # The others keep the pod's.
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "envoy")].securityContext.seccompProfile
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].securityContext.seccompProfile
+  - notExists:
+      path: spec.template.spec.initContainers[?(@.name == "dirs")].securityContext.seccompProfile
+  - notExists:
+      path: spec.template.spec.initContainers[?(@.name == "drain-helper")].securityContext.seccompProfile
 - it: with netnsUpstream, the node controller gets the flag and the link directory
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
   - contains:
@@ -1050,41 +1102,37 @@ tests:
   - contains:
       path: spec.template.spec.containers[?(@.name == "node-controller")].args
       content: --netns-link-dir=/run/kubescape-sandbox/netns
-- it: with netnsUpstream, Envoy mounts /var/run/netns and the link directory read-only with HostToContainer
+- it: with netnsUpstream, Envoy mounts only the connector's socket directory, read-only
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
   - contains:
       path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts
       content:
-        name: netns
-        mountPath: /var/run/netns
+        name: netns-connector
+        mountPath: /run/kubescape-sandbox-connector
         readOnly: true
-        mountPropagation: HostToContainer
   - contains:
-      path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts
+      path: spec.template.spec.volumes
       content:
-        name: netns-links
-        mountPath: /run/kubescape-sandbox/netns
-        readOnly: true
-        mountPropagation: HostToContainer
-  - contains:
+        name: netns-connector
+        hostPath:
+          path: /run/kubescape-sandbox-connector
+          type: DirectoryOrCreate
+  - notContains:
       path: spec.template.spec.volumes
       content:
         name: netns
         hostPath:
           path: /var/run/netns
           type: DirectoryOrCreate
-  - contains:
-      path: spec.template.spec.volumes
-      content:
-        name: netns-links
-        hostPath:
-          path: /run/kubescape-sandbox/netns
-          type: DirectoryOrCreate
-- it: ships a run-envoy.sh that passes --disable-hot-restart and starts Envoy through envoy-netns-launch
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "envoy")].volumeMounts[?(@.name == "netns-links")]
+- it: ships a run-envoy.sh that passes --disable-hot-restart and loads the netns shim
   template: sandbox-gateway/configmap.yaml
   documentIndex: 0
   asserts:
@@ -1093,11 +1141,90 @@ tests:
       pattern: 'exec "\$\{ENVOY_BIN:-envoy\}" -c "\$out" --disable-hot-restart'
   - matchRegex:
       path: data["run-envoy.sh"]
+      pattern: 'export LD_PRELOAD="\$shim"'
+  - notMatchRegex:
+      path: data["run-envoy.sh"]
       pattern: 'envoy-netns-launch'
+- it: netnsUpstream refuses a connector with no memory limit
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    sandboxGateway.netnsUpstream.connector.resources.limits.memory: null
+  asserts:
+  - failedTemplate:
+      errorPattern: sandboxGateway.netnsUpstream.connector.resources.limits.memory is required
+- it: netnsUpstream refuses a node-agent image without netns-connector
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    nodeAgent.image.tag: v0.3.487
+  asserts:
+  - failedTemplate:
+      errorPattern: requires a node-agent image with netns-connector
+- it: netnsUpstream refuses a pre-release of an older node-agent too
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    nodeAgent.image.tag: v0.3.487-rc1
+  asserts:
+  - failedTemplate:
+      errorPattern: requires a node-agent image with netns-connector
 - it: netnsUpstream refuses the stock Envoy image
   template: sandbox-gateway/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
   asserts:
   - failedTemplate:
       errorPattern: requires sandboxGateway.envoy.image to be the custom gateway Envoy image
+- it: netnsUpstream refuses to render without the sandbox policy (node-agent would never guard the connector)
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: false
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - failedTemplate:
+      errorPattern: requires nodeAgent.sandboxPolicy.enabled
+- it: netnsUpstream refuses to render when no capability deploys node-agent (nothing would run the connector)
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.relevancy: disable
+    capabilities.runtimeObservability: disable
+    capabilities.networkPolicyService: disable
+    capabilities.runtimeDetection: disable
+    capabilities.malwareDetection: disable
+    capabilities.nodeProfileService: disable
+    capabilities.seccompProfileService: disable
+    capabilities.sandboxSeccomp: disable
+  asserts:
+  - failedTemplate:
+      errorPattern: requires node-agent, which runs the connector
+- it: with keepConnector and netnsUpstream off, the gateway has no netns shim (off, step one)
+  template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.keepConnector: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-controller")].args
+      content: --netns-upstream
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "envoy")].env
+      content:
+        name: SANDBOX_GATEWAY_NETNS_UPSTREAM
+        value: "true"
