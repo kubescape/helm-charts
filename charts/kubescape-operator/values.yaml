@@ -1000,14 +1000,31 @@ sandboxGateway:
     deniedCIDRs: []
 
   # Open every upstream connection inside the source pod's network namespace, so the pod's address and NetworkPolicies apply to what the gateway forwards.
-  # Needs sandbox-gateway and node-agent images with the netns links. Grants the Envoy container SYS_ADMIN (and allowPrivilegeEscalation, for its file capability),
-  # mounts /var/run/netns and the link directory (/run/kubescape-sandbox/netns), and mounts the link directory read-write in node-agent (no privilege change).
+  # Envoy holds no capability: a netns-connector container in node-agent's DaemonSet (node-agent's image) opens each upstream socket in the pod's
+  # namespace, only for a live redirected connection and only to its original destination, and hands it to Envoy over a root-owned socket
+  # (/run/kubescape-sandbox-connector). node-agent writes the links (/run/kubescape-sandbox/netns) and guards the connector's cgroup.
+  # A new gateway pod's Envoy starts only once its node's connector serves, so a rollout keeps the previous gateway until then; while the connector
+  # restarts with node-agent, new netns connections fail closed (never direct, never from the node's address) for up to node-agent's 2-minute grace.
+  # Needs a node-agent image with netns-connector and a gateway Envoy image with the netns shim. Rendering fails only for stock envoyproxy/envoy and for a node-agent tag older than v0.3.488 from any repository (a mirror of a kubescape release lacks `netns-connector` too; a build versioned on its own line sets `nodeAgent.sandboxPolicy.privateBuild`), and without `nodeAgent.sandboxPolicy.enabled`.
+  # The gateway pod then runs on node-agent's native-only seccomp profiles (kubescape.io/sandbox-gateway*.json in the kubelet's seccomp directory): no 32-bit system call gets past node-agent's setsockopt guard.
   # Only symlink links work (containerd, CRI-O: named netns); node-agent's bind-mount fallback for runtimes without named netns needs Bidirectional propagation, which the chart does not set, and fails closed.
   # With Cilium, a pod with an egress NetworkPolicy needs a CiliumNetworkPolicy allowing toEntities: host on listenerPort (and handoffPort with the handoff). Sandboxed pods should drop NET_RAW: on CNIs without source-IP anti-spoofing, a pod holding it could spoof a neighbour's IP and get its network namespace.
-  # Requires envoy.image to be the custom gateway Envoy image from sandbox-gateway#46 or later (static envoy-netns-launch, takes envoy args after --), such as quay.io/kubescape/sandbox-gateway-envoy:v0.1.0, not stock envoyproxy/envoy; rendering fails otherwise.
   netnsUpstream:
     # -- see above
     enabled: false
+    # -- Keep node-agent's connector (and its netns keys) with `enabled: false`, so the gateway pods can roll off the netns shim first. Turning it off takes two upgrades: step one sets `enabled: false` and `keepConnector: true`; step two, once every gateway pod has rolled, sets `keepConnector: false`. See docs/features/sandbox-gateway.md.
+    keepConnector: false
+    connector:
+      # -- The connector's resources. The memory limit is required: every upstream socket's kernel buffers are charged to it, not to Envoy.
+      # Size it for the gateway's concurrent upstream connections (roughly 256 KiB each under load, more on fast long streams); past it the kernel
+      # shrinks socket buffers and may restart the connector, which fails only new connections until it is back.
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
 
   ipv6:
     # -- Redirect bound pods' real IPv6 traffic to the gateway (node-agent `sandboxPolicyGatewayIPv6`). Off, node-agent refuses real IPv6 from bound pods with EPERM, so clients fall back to IPv4. Turn it on for dual-stack nodes: node-agent still needs the node's IPv4 InternalIP for the gateway, and the IPv6 redirect also needs an IPv6 InternalIP that is not link-local (the IPv6 listener, on listenerPort). IPv6-only nodes are not supported. Envoy already listens on [::] when the node has IPv6.

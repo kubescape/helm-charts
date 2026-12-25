@@ -295,11 +295,13 @@ tests:
   template: node-agent/configmap.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
   - matchRegex:
       path: data["config.json"]
-      pattern: '"sandboxPolicyGatewayNetnsUpstream": true,\s*"sandboxPolicyGatewayNetnsLinkDir": "/run/kubescape-sandbox/netns",'
+      pattern: '"sandboxPolicyGatewayNetnsUpstream": true,\s*"sandboxPolicyGatewayNetnsLinkDir": "/run/kubescape-sandbox/netns",\s*"sandboxPolicyGatewayNetnsConnectorContainer": "netns-connector",'
 - it: IPv6 is off by default
   template: node-agent/configmap.yaml
   asserts:
@@ -347,6 +349,8 @@ tests:
   template: node-agent/daemonset.yaml
   set:
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
   - equal:
@@ -371,8 +375,315 @@ tests:
   set:
     capabilities.sandboxGateway: disable
     sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
     sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
   asserts:
   - equal:
       path: spec.template.spec.containers[?(@.name == "node-agent")].securityContext.privileged
       value: false
+- it: with netnsUpstream off, node-agent runs no netns connector
+  template: node-agent/daemonset.yaml
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: with netnsUpstream, the netns connector runs from node-agent's image with only the capabilities it needs
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].command
+      value: ["/usr/bin/netns-connector"]
+  - matchRegex:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].image
+      pattern: ':v0.3.999$'
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].securityContext
+      value:
+        runAsUser: 0
+        runAsGroup: 0
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+          add: ["SYS_ADMIN", "SETUID", "SYS_PTRACE", "NET_ADMIN", "CHOWN"]
+        seLinuxOptions:
+          type: spc_t
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].resources.limits.memory
+      value: 512Mi
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].readinessProbe.exec.command
+      value: ["/usr/bin/netns-connector", "-check"]
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-netns
+        mountPath: /var/run/netns
+        readOnly: true
+        mountPropagation: HostToContainer
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: sandbox-gateway-netns-links
+        mountPath: /run/kubescape-sandbox/netns
+        readOnly: true
+        mountPropagation: HostToContainer
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-run
+        mountPath: /run/kubescape-sandbox-connector
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: netns-connector-run
+        hostPath:
+          path: /run/kubescape-sandbox-connector
+          type: DirectoryOrCreate
+- it: with netnsUpstream, the netns connector gets no service account token, node-agent keeps its own
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-no-token
+        mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+        readOnly: true
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: netns-connector-no-token
+        emptyDir:
+          sizeLimit: 1Mi
+  - notContains:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+      content:
+        name: netns-connector-no-token
+        mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+        readOnly: true
+  - equal:
+      path: spec.template.spec.automountServiceAccountToken
+      value: true
+- it: with netnsUpstream, the connector gets its paths and mounts the host bpffs and cgroupfs read-only
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].args
+      value:
+      - --socket=/run/kubescape-sandbox-connector/connector.sock
+      - --link-dir=/run/kubescape-sandbox/netns
+      - --pin-dir=/sys/fs/bpf/kubescape-sandbox/http
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-bpffs
+        mountPath: /sys/fs/bpf
+        readOnly: true
+        mountPropagation: HostToContainer
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")].volumeMounts
+      content:
+        name: netns-connector-cgroup
+        mountPath: /sys/fs/cgroup
+        readOnly: true
+- it: with the gateway disabled, node-agent runs no netns connector even with netnsUpstream set
+  template: node-agent/daemonset.yaml
+  set:
+    capabilities.sandboxGateway: disable
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: netnsUpstream with only relevancy deploying node-agent renders the connector
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.runtimeObservability: disable
+    capabilities.networkPolicyService: disable
+    capabilities.runtimeDetection: disable
+    capabilities.malwareDetection: disable
+    capabilities.nodeProfileService: disable
+    capabilities.seccompProfileService: disable
+    capabilities.sandboxSeccomp: disable
+    capabilities.relevancy: enable
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: netnsUpstream with only runtimeObservability deploying node-agent renders the connector
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.relevancy: disable
+    capabilities.networkPolicyService: disable
+    capabilities.runtimeDetection: disable
+    capabilities.malwareDetection: disable
+    capabilities.nodeProfileService: disable
+    capabilities.seccompProfileService: disable
+    capabilities.sandboxSeccomp: disable
+    capabilities.runtimeObservability: enable
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: netnsUpstream with only networkPolicyService deploying node-agent renders the connector
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.relevancy: disable
+    capabilities.runtimeObservability: disable
+    capabilities.runtimeDetection: disable
+    capabilities.malwareDetection: disable
+    capabilities.nodeProfileService: disable
+    capabilities.seccompProfileService: disable
+    capabilities.sandboxSeccomp: disable
+    capabilities.networkPolicyService: enable
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: netnsUpstream with only runtimeDetection deploying node-agent renders the connector
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.relevancy: disable
+    capabilities.runtimeObservability: disable
+    capabilities.networkPolicyService: disable
+    capabilities.malwareDetection: disable
+    capabilities.nodeProfileService: disable
+    capabilities.seccompProfileService: disable
+    capabilities.sandboxSeccomp: disable
+    capabilities.runtimeDetection: enable
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: netnsUpstream with only malwareDetection deploying node-agent renders the connector
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.relevancy: disable
+    capabilities.runtimeObservability: disable
+    capabilities.networkPolicyService: disable
+    capabilities.runtimeDetection: disable
+    capabilities.nodeProfileService: disable
+    capabilities.seccompProfileService: disable
+    capabilities.sandboxSeccomp: disable
+    capabilities.malwareDetection: enable
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: netnsUpstream with only nodeProfileService deploying node-agent renders the connector
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.relevancy: disable
+    capabilities.runtimeObservability: disable
+    capabilities.networkPolicyService: disable
+    capabilities.runtimeDetection: disable
+    capabilities.malwareDetection: disable
+    capabilities.seccompProfileService: disable
+    capabilities.sandboxSeccomp: disable
+    capabilities.nodeProfileService: enable
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: netnsUpstream with only seccompProfileService deploying node-agent renders the connector
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.relevancy: disable
+    capabilities.runtimeObservability: disable
+    capabilities.networkPolicyService: disable
+    capabilities.runtimeDetection: disable
+    capabilities.malwareDetection: disable
+    capabilities.nodeProfileService: disable
+    capabilities.sandboxSeccomp: disable
+    capabilities.seccompProfileService: enable
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: netnsUpstream with only sandboxSeccomp deploying node-agent renders the connector
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.enabled: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+    sandboxGateway.envoy.image.repository: example.com/sandbox-gateway-envoy
+    capabilities.relevancy: disable
+    capabilities.runtimeObservability: disable
+    capabilities.networkPolicyService: disable
+    capabilities.runtimeDetection: disable
+    capabilities.malwareDetection: disable
+    capabilities.nodeProfileService: disable
+    capabilities.seccompProfileService: disable
+    capabilities.sandboxSeccomp: enable
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+- it: with keepConnector and netnsUpstream off, node-agent keeps the connector and the netns keys
+  template: node-agent/daemonset.yaml
+  set:
+    sandboxGateway.netnsUpstream.keepConnector: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - exists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]
+  - contains:
+      path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts
+      content:
+        name: sandbox-gateway-netns-links
+        mountPath: /run/kubescape-sandbox/netns
+- it: with keepConnector and netnsUpstream off, node-agent's config keeps the netns keys
+  template: node-agent/configmap.yaml
+  set:
+    sandboxGateway.netnsUpstream.keepConnector: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - matchRegex:
+      path: data["config.json"]
+      pattern: '"sandboxPolicyGatewayNetnsUpstream": true,'
+- it: keepConnector does nothing with the gateway disabled
+  template: node-agent/daemonset.yaml
+  set:
+    capabilities.sandboxGateway: disable
+    sandboxGateway.netnsUpstream.keepConnector: true
+    nodeAgent.sandboxPolicy.enabled: true
+    nodeAgent.image.tag: v0.3.999
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[?(@.name == "netns-connector")]

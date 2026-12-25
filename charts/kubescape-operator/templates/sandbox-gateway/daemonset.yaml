@@ -55,7 +55,14 @@ spec:
       securityContext:
         supplementalGroups: [101]
         seccompProfile:
+          {{- if $netns }}
+          # Written by node-agent: the runtime default with the native architecture only, so no
+          # 32-bit system call gets past node-agent's setsockopt guard. Containers wait for the file.
+          type: Localhost
+          localhostProfile: kubescape.io/sandbox-gateway.json
+          {{- else }}
           type: RuntimeDefault
+          {{- end }}
       initContainers:
         # This pod's socket directory: owner 65532, group 101; admin socket directory: Envoy's.
         - name: dirs
@@ -151,25 +158,17 @@ spec:
                 fieldRef:
                   fieldPath: spec.nodeName
             {{- if $netns }}
-            # run-envoy.sh starts Envoy through envoy-netns-launch, which raises CAP_SYS_ADMIN to ambient.
+            # run-envoy.sh loads the netns shim: node-agent's connector opens each upstream socket in the pod's namespace.
             - name: SANDBOX_GATEWAY_NETNS_UPSTREAM
               value: "true"
             {{- end }}
           securityContext:
             runAsUser: 101
             runAsGroup: 101
-            {{- if $netns }}
-            # File capabilities are not applied under no-new-privileges.
-            allowPrivilegeEscalation: true
-            {{- else }}
             allowPrivilegeEscalation: false
-            {{- end }}
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-              {{- if $netns }}
-              add: ["SYS_ADMIN"]
-              {{- end }}
           lifecycle:
             # Stop accepting now, then serve the open streams for the drain time.
             preStop:
@@ -191,15 +190,10 @@ spec:
             - name: tmp
               mountPath: /tmp
             {{- if $netns }}
-            # The named network namespaces and node-agent's links to them; bind-mount links need HostToContainer.
-            - name: netns
-              mountPath: /var/run/netns
+            # The connector's socket; root-owned and read-only here, so Envoy cannot replace it.
+            - name: netns-connector
+              mountPath: {{ include "sandboxGateway.netnsConnectorDir" . }}
               readOnly: true
-              mountPropagation: HostToContainer
-            - name: netns-links
-              mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
-              readOnly: true
-              mountPropagation: HostToContainer
             {{- end }}
         - name: node-controller
           image: "{{ $gw.nodeController.image.repository }}:{{ $gw.nodeController.image.tag }}"
@@ -333,6 +327,12 @@ spec:
             capabilities:
               drop: ["ALL"]
               add: ["BPF"]
+            {{- if $netns }}
+            # The same profile for a bounding set with BPF, which allows bpf(2).
+            seccompProfile:
+              type: Localhost
+              localhostProfile: kubescape.io/sandbox-gateway-bpf.json
+            {{- end }}
           # This pod's own Envoy over its admin socket (an HTTP probe of a node port may reach the other generation);
           # with the handoff, also node-agent's active-port, which only this container's group can read.
           readinessProbe:
@@ -444,13 +444,9 @@ spec:
             path: {{ include "sandboxGateway.pinDir" . }}
             type: Directory
         {{- if $netns }}
-        - name: netns
+        - name: netns-connector
           hostPath:
-            path: /var/run/netns
-            type: DirectoryOrCreate
-        - name: netns-links
-          hostPath:
-            path: {{ include "sandboxGateway.netnsLinkDir" . }}
+            path: {{ include "sandboxGateway.netnsConnectorDir" . }}
             type: DirectoryOrCreate
         {{- end }}
         # Envoy's admin socket and rendered bootstrap: private to this pod, never in the shared directory.
@@ -460,9 +456,10 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        # Named per content, so this pod's containers always restart with the files it was rendered with.
         - name: envoy-config
           configMap:
-            name: {{ $gw.name }}-envoy
+            name: {{ include "sandboxGateway.envoyConfigName" . }}
         # Bound to this pod; the operator checks the pod and its node before it signs.
         - name: issuer-token
           projected:

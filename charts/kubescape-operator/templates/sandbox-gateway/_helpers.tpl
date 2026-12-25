@@ -7,6 +7,11 @@
 {{- if and (include "sandboxGateway.enabled" .) (dig "netnsUpstream" "enabled" false .Values.sandboxGateway) }}true{{- end }}
 {{- end }}
 
+{{/* node-agent runs the connector: with netnsUpstream on, or with keepConnector while the gateways roll off it. */}}
+{{- define "sandboxGateway.netnsConnector" -}}
+{{- if and (include "sandboxGateway.enabled" .) (or (dig "netnsUpstream" "enabled" false .Values.sandboxGateway) (dig "netnsUpstream" "keepConnector" false .Values.sandboxGateway)) }}true{{- end }}
+{{- end }}
+
 {{/* The release version "X.Y.Z" of an image whose version the chart can read, else "": the default repository
 (a mirror or another build has versions of its own), and a tag "vX.Y.Z", with any "-suffix" (a release candidate)
 or "@digest" dropped. Takes (list repository defaultRepository tag). */}}
@@ -51,6 +56,11 @@ chart can read that is newer than v0.1.0. A tag it cannot read (a mirror, a dev 
 {{/* Directory of <pod IP> links to the pods' network namespaces; node-agent writes it, the gateway reads it. */}}
 {{- define "sandboxGateway.netnsLinkDir" -}}
 /run/kubescape-sandbox/netns
+{{- end }}
+
+{{/* The netns connector's socket directory: root-owned, written by node-agent's connector only. */}}
+{{- define "sandboxGateway.netnsConnectorDir" -}}
+/run/kubescape-sandbox-connector
 {{- end }}
 
 {{/* node-agent's redirect pin directory on the host bpffs; the processor mounts only it. */}}
@@ -115,7 +125,7 @@ sandbox-gateway-root-ca
 {{- fail (printf "capabilities.sandboxGateway requires Kubernetes 1.30 or later (the gateway's preStop sleep action), got %s" .Capabilities.KubeVersion.Version) }}
 {{- end }}
 {{- if and (dig "netnsUpstream" "enabled" false $gw) (eq $gw.envoy.image.repository "envoyproxy/envoy") }}
-{{- fail "sandboxGateway.netnsUpstream.enabled requires sandboxGateway.envoy.image to be the custom gateway Envoy image (with envoy-netns-launch), not stock envoyproxy/envoy" }}
+{{- fail "sandboxGateway.netnsUpstream.enabled requires sandboxGateway.envoy.image to be the custom gateway Envoy image (with the netns shim), not stock envoyproxy/envoy" }}
 {{- end }}
 {{- range $name := list "nodeController" "processor" "drainHelper" }}
 {{- if empty (get (get $gw $name) "image").tag }}
@@ -124,6 +134,21 @@ sandbox-gateway-root-ca
 {{- end }}
 {{- if not (dig "limits" "memory" "" (default dict $gw.envoy.resources)) }}
 {{- fail "sandboxGateway.envoy.resources.limits.memory is required (Envoy's heap limit is set from it at start)" }}
+{{- end }}
+{{- $naTag := regexReplaceAll "-.*$" (regexReplaceAll "@.*$" (toString .Values.nodeAgent.image.tag) "") "" }}
+{{- /* Any repository (a mirror of a kubescape release has no netns-connector before it); a build versioned
+     on its own line opts out with nodeAgent.sandboxPolicy.privateBuild. */}}
+{{- if and (include "sandboxGateway.netnsConnector" .) (ne (toString (dig "sandboxPolicy" "privateBuild" false (default dict .Values.nodeAgent))) "true") (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $naTag) (semverCompare "<0.3.488" $naTag) }}
+{{- fail (printf "sandboxGateway.netnsUpstream.enabled (or keepConnector) requires a node-agent image with netns-connector, newer than v0.3.487 (got nodeAgent.image.tag %s; a build versioned on its own line sets nodeAgent.sandboxPolicy.privateBuild)" (toString .Values.nodeAgent.image.tag)) }}
+{{- end }}
+{{- if and (include "sandboxGateway.netnsConnector" .) (not (fromYaml (include "components" .)).nodeAgent.enabled) }}
+{{- fail "sandboxGateway.netnsUpstream.enabled (or keepConnector) requires node-agent, which runs the connector: enable one of the capabilities that deploy it (relevancy, runtimeObservability, networkPolicyService, runtimeDetection, malwareDetection, nodeProfileService, seccompProfileService, sandboxSeccomp)" }}
+{{- end }}
+{{- if and (include "sandboxGateway.netnsConnector" .) (not (dig "sandboxPolicy" "enabled" false (default dict .Values.nodeAgent))) }}
+{{- fail "sandboxGateway.netnsUpstream.enabled (or keepConnector) requires nodeAgent.sandboxPolicy.enabled (node-agent guards the connector only with it)" }}
+{{- end }}
+{{- if and (include "sandboxGateway.netnsConnector" .) (not (dig "netnsUpstream" "connector" "resources" "limits" "memory" "" $gw)) }}
+{{- fail "sandboxGateway.netnsUpstream.connector.resources.limits.memory is required (every upstream socket's buffers are charged to the connector)" }}
 {{- end }}
 {{- if and (eq (toString $gw.updateStrategy.maxSurge) "0") (eq (toString $gw.updateStrategy.maxUnavailable) "0") }}
 {{- fail "sandboxGateway.updateStrategy: maxSurge and maxUnavailable cannot both be 0 (surge: maxSurge 1, maxUnavailable 0; in place: maxSurge 0, maxUnavailable 1)" }}
@@ -186,3 +211,13 @@ https://{{ .Values.operator.name }}.{{ .Values.ksNamespace }}.svc:{{ .Values.san
 {{- define "sandboxGateway.podSelector" -}}
 app.kubernetes.io/component={{ .Values.sandboxGateway.name }},app.kubernetes.io/instance={{ .Release.Name }}
 {{- end }}
+
+{{/*
+The Envoy bootstrap and run-envoy.sh ConfigMap, named per content: a pod keeps the files of its own
+generation (a container restart during a rollout or rollback runs the script its image and mounts
+were rendered for), never a newer generation's live update.
+*/}}
+{{- define "sandboxGateway.envoyConfigName" -}}
+{{- $sum := print (.Files.Get "assets/sandbox-gateway-envoy.yaml") (.Files.Get "assets/sandbox-gateway-run-envoy.sh") | sha256sum | trunc 10 -}}
+{{- printf "%s-envoy-%s" .Values.sandboxGateway.name $sum -}}
+{{- end -}}
