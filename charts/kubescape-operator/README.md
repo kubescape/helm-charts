@@ -38,6 +38,32 @@ Leave `namespaceFilters.existingConfigMap` empty for chart-managed filters, or
 reference a separately named ConfigMap in `ksNamespace` for external ownership.
 See [configuration, recovery, and ownership migration](../../docs/features/live-namespace-filters.md).
 
+## Default runtime rule bindings
+
+With `alertCRD.installDefault=true`, the chart installs a bundle of `Rules` and
+a `RuntimeRuleAlertBinding` for the selected scope. A rule needs both an enabled
+definition and a matching binding. Installing a new definition alone should
+leave the default alert volume unchanged.
+
+Both scopes leave these enabled detections out of the default binding. Review
+their effect on your workloads before selecting them in a separate binding.
+
+| Rule IDs | What can add alerts |
+| --- | --- |
+| `R0040` | A familiar executable runs with arguments outside its learned profile. Arguments can vary between runs. |
+| `R1006` | A process other than `runc` uses `unshare` outside the profile. Container build tools can do this. |
+| `R2002`–`R2004` | Admission events for pods using host namespaces, elevated privileges or sensitive host paths. Infrastructure agents can request these settings. |
+| `R2005`–`R2006` | Admission events for cluster-admin grants or powerful RBAC roles, including those created during installation. |
+
+The bundle disables `R0002`, `R0011`, `R1003` and `R1011`. Both scopes omit
+`R1011`. The namespaced binding also omits `R0011` and `R1003`.
+
+The namespaced binding retains 25 legacy names for installations that supply
+their own matching definitions. For example, the chart does not bundle
+`SQL Injection Attempt`. Removing the reference could stop alerts for those
+installations. The [coverage tests](tests/default_rule_coverage_test.yaml)
+list the exact names and check both scopes when the bundle changes.
+
 ## Offline daily reports
 
 Setting `capabilities.kubescapeOffline: enable` forces

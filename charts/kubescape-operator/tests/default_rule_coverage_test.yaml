@@ -1,0 +1,92 @@
+suite: default runtime rule coverage
+templates:
+  - unittest/default-rule-coverage.yaml
+  - node-agent/default-rules.yaml
+  - node-agent/default-rule-binding.yaml
+  - node-agent/default-rule-binding-namespaced.yaml
+set:
+  unittest: true
+  clusterName: kind-kind
+  alertCRD.installDefault: true
+tests:
+  - it: emits no coverage report on a normal render
+    template: unittest/default-rule-coverage.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: accounts for every clustered binding reference and every omitted rule
+    template: unittest/default-rule-coverage.yaml
+    set:
+      unittestHarness.defaultRuleCoverage: true
+      # Temporary exceptions for the name corrections in #1123.
+      unittestHarness.pendingRenames:
+        Process executed from malicious source: R1000
+        Disallowed ssh connection: R1003
+        Malicious Ptrace Usage: R1015
+        Port forward: R2001
+    asserts:
+      - equal:
+          path: data.unresolved
+          value: ""
+      - equal:
+          path: data.unbound
+          value: R0040,R1006,R1011,R2002,R2003,R2004,R2005,R2006
+      - equal: &disabled
+          path: data.disabled
+          value: R0002,R0011,R1003,R1011
+  - it: permits only the known external names and omissions in the namespaced binding
+    template: unittest/default-rule-coverage.yaml
+    set:
+      alertCRD.scopeClustered: false
+      alertCRD.scopeNamespaced: true
+      unittestHarness.defaultRuleCoverage: true
+      unittestHarness.pendingRenames:
+        Unexpected file access: R0002
+        Unexpected system call: R0003
+        Unexpected capability used: R0004
+        Unexpected domain request: R0005
+        Unexpected Service Account Token Access: R0006
+        Kubernetes Client Executed: R0007
+        Exec from malicious source: R1000
+        Exec Binary Not In Base Image: R1001
+        Kernel Module Load: R1002
+        Exec from mount: R1004
+        Fileless Execution: R1005
+        XMR Crypto Mining Detection: R1007
+        Symlink Created Over Sensitive File: R1010
+        Hardlink Created Over Sensitive File: R1012
+        Malicious Ptrace Usage: R1015
+        Port forward: R2001
+    asserts:
+      - equal:
+          path: data.unbound
+          value: R0011,R0040,R1003,R1006,R1011,R2002,R2003,R2004,R2005,R2006
+      - equal: *disabled
+      - equal:
+          path: data.unresolved
+          value: |-
+            Code Sharing Site Access
+            Command Injection Attempt
+            Credentials Detection Attempts
+            Cron Job File Created or Modified
+            Cross-Site Scripting (XSS) Attempt
+            Execution of base64 Encoded Command
+            Execution of interpreter command
+            HTTP Request Smuggling Attempt
+            Hidden File Created
+            Local File Inclusion Attempt
+            P2P Tracker Connection Created
+            Prototype Pollution Attack
+            ReDoS Attack
+            Remote File Inclusion Attack Attempt
+            Reverse Shell Patterens Detected
+            SQL Injection Attempt
+            Server-Side Request Forgery Attack Attempt
+            Server-Side Template Injection Attack
+            Unauthorized IMDS Connection Attempt
+            Unexpected Exec Source
+            Unexpected Hardlink Source
+            Unexpected Open Source
+            Unexpected Symlink Source
+            Web Application File Write Access
+            XML External Entity Attack Attempt
