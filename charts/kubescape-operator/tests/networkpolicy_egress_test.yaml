@@ -65,6 +65,75 @@ tests:
                 protocol: UDP
               - port: 5514
                 protocol: TCP
+  - it: accepts boundary ports and ignores the invalid exporter settings they replace
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.enabled: true
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls: ["old:0"]
+      nodeAgent.config.syslogExporterURL: old:65536
+      nodeAgent.config.extra.exporters:
+        alertManagerExporterUrls: ["alerts:1", "alerts:65535"]
+        syslogExporterURL: logs:65535
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 1
+                protocol: TCP
+              - port: 65535
+                protocol: TCP
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - port: 65535
+                protocol: UDP
+              - port: 65535
+                protocol: TCP
+  - it: rejects a zero port in the Alertmanager list
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.alertManagerExporterUrls: alerts:9093,https://alerts:0/team
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.config.alertManagerExporterUrls: port 0 must be between 1 and 65535"
+  - it: rejects a syslog port above 65535
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.syslogExporterURL: logs:65536
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.config.syslogExporterURL: port 65536 must be between 1 and 65535"
+  - it: reports the original Alertmanager override port even if it overflows
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.extra.exporters.alertManagerExporterUrls: ["alerts:99999999999999999999"]
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.config.extra.exporters.alertManagerExporterUrls: port 99999999999999999999 must be between 1 and 65535"
+  - it: rejects a negative syslog override
+    template: node-agent/networkpolicy.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.networkPolicy.createEgressRules: true
+      nodeAgent.config.extra.exporters.syslogExporterURL: logs:-1
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.config.extra.exporters.syslogExporterURL: port -1 must be between 1 and 65535"
   - it: reads exporter ports with a leading zero as decimal
     template: node-agent/networkpolicy.yaml
     set:
