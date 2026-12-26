@@ -1,0 +1,56 @@
+{{- /* Compare the rendered binding with the bundled Rules in Helm tests only. */ -}}
+{{- if and .Values.unittest .Values.unittestHarness .Values.unittestHarness.defaultRuleCoverage }}
+{{- $dir := printf "%s/node-agent" .Template.BasePath }}
+{{- $suffix := ternary "-namespaced" "" .Values.alertCRD.scopeNamespaced }}
+{{- $bundle := include (printf "%s/default-rules.yaml" $dir) . | fromYaml }}
+{{- $binding := include (printf "%s/default-rule-binding%s.yaml" $dir $suffix) . | fromYaml }}
+
+{{- $byName := dict }}
+{{- $unbound := dict }}
+{{- $disabled := list }}
+{{- range $bundle.spec.rules }}
+  {{- if or (hasKey $byName .name) (hasKey $unbound .id) }}
+    {{- fail (printf "Duplicate bundled rule name or ID: %s (%s)" .name .id) }}
+  {{- end }}
+  {{- $_ := set $byName .name .id }}
+  {{- $_ := set $unbound .id true }}
+  {{- if not .enabled }}
+    {{- $disabled = append $disabled .id }}
+  {{- end }}
+{{- end }}
+
+{{- $unresolved := dict }}
+{{- $usesIDs := false }}
+{{- range $binding.spec.rules }}
+  {{- $usesIDs = or $usesIDs (hasKey . "ruleID") }}
+  {{- $id := .ruleID | default (get $byName (default "" .ruleName)) }}
+  {{- if hasKey $unbound $id }}
+    {{- $_ := unset $unbound $id }}
+  {{- else if $id }}
+    {{- fail (printf "Unknown or repeated rule ID: %s" $id) }}
+  {{- else if hasKey $unresolved .ruleName }}
+    {{- fail (printf "Repeated ruleName: %s" .ruleName) }}
+  {{- else }}
+    {{- $_ := set $unresolved .ruleName true }}
+  {{- end }}
+{{- end }}
+
+{{- /* Until #1123, exclude only known pairs of stale names and missing IDs.
+       Once the binding uses IDs, every reference is checked as rendered. */}}
+{{- if not $usesIDs }}
+  {{- range $name, $id := .Values.unittestHarness.pendingRenames }}
+    {{- if and (hasKey $unresolved $name) (hasKey $unbound $id) }}
+      {{- $_ := unset $unresolved $name }}
+      {{- $_ := unset $unbound $id }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: default-rule-coverage
+data:
+  unbound: {{ keys $unbound | sortAlpha | join "," | quote }}
+  disabled: {{ $disabled | sortAlpha | join "," | quote }}
+  unresolved: {{ keys $unresolved | sortAlpha | join "\n" | quote }}
+{{- end }}
