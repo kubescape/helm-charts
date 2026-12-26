@@ -731,7 +731,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | global.overrideDefaultCaCertificates.enabled | bool | `false` | Use to enable custom CA Certificates |
 | global.overrideDefaultCaCertificates.caCertificates | string | `""` | Set the custom CA Certificates file in all container |
 | global.extraCaCertificates.enabled | bool | `false` | Use to enable mapping extra CA Certificate files |
-| global.extraCaCertificates.secretName | bool | `""` | Name of the secret that contents will be mapped to `/etc/ssl/certs` in each workload |
+| global.extraCaCertificates.secretName | bool | `""` | Name of the secret that contents will be mapped to `/etc/ssl/certs` in each workload, or to `/etc/ssl/extra-certs` when Helm cannot read the secret (`helm template`, Argo CD) |
 | certificates.strategy | string | `"template"` | Certificate management mode for the admission webhook and storage mTLS endpoints. Use `template` for standard Helm installs and `initContainer` for ArgoCD/GitOps-safe runtime certificate generation. |
 | operator.admissionService | object | `{}` | **DEPRECATED** — use `operator.admissionWebhooks.service.*` instead. If set, takes precedence over the new path for backward compatibility. Will be removed in a future release. |
 | operator.admissionWebhooks.networkPolicy.ingressFrom | list | `[]` | NetworkPolicyPeer list that narrows the admission webhook ingress; empty keeps it unrestricted (from anywhere). See docs/features/network-policies.md |
