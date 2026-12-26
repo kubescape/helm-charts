@@ -8,10 +8,15 @@ set:
   unittest: true
   clusterName: kind-kind
   capabilities.sandboxGateway: enable
-  sandboxGateway.nodeController.image.tag: v0.0.1
-  sandboxGateway.processor.image.tag: v0.0.1
-  sandboxGateway.drainHelper.image.tag: v0.0.1
-  operator.image.tag: v0.2.280
+  sandboxGateway.nodeController.image.tag: v0.2.1
+  sandboxGateway.processor.image.tag: v0.2.1
+  sandboxGateway.drainHelper.image.tag: v0.2.1
+  # The handoff is off by default; these suites run it, with releases newer than the last ones without it.
+  sandboxGateway.handoffPort: 18445
+  sandboxGateway.handoffHealthPort: 18446
+  sandboxGateway.trustWebhook.handoffPort: 18445
+  nodeAgent.image.tag: v0.3.488
+  operator.image.tag: v0.2.308
 tests:
 - it: renders no webhook by default
   template: operator/admission-webhook/sandbox-gateway-trust-webhook.yaml
@@ -251,7 +256,7 @@ tests:
   asserts:
   - matchRegex:
       path: data["config.json"]
-      pattern: '"sandboxGateway": \{\s*"issuerPort": 8446,\s*"serviceAccount": "sandbox-gateway",\s*"daemonSet": "sandbox-gateway",\s*"serviceName": "operator",\s*"trustWebhook": \{\s*"bundleConfigMap": "sandbox-gateway-trust",\s*"bundleKey": "ca.crt",\s*"initImage": "quay.io/kubescape/operator:v[^"]+",\s*"nssInitImage": "",\s*"gatewayPort": 19443\s*\}\s*\}'
+      pattern: '"sandboxGateway": \{\s*"issuerPort": 8446,\s*"serviceAccount": "sandbox-gateway",\s*"daemonSet": "sandbox-gateway",\s*"serviceName": "operator",\s*"trustWebhook": \{\s*"bundleConfigMap": "sandbox-gateway-trust",\s*"bundleKey": "ca.crt",\s*"initImage": "quay.io/kubescape/operator:v[^"]+",\s*"nssInitImage": "",\s*"gatewayPort": 19443,\s*"gatewayHandoffPort": 18445\s*\}\s*\}'
 - it: names the gateway, the operator Service and the issuer port from the values
   template: operator/configmap.yaml
   set:

@@ -3,6 +3,10 @@
 {{- $components := fromYaml (include "components" .) }}
 {{- if $components.kubescape.enabled }}
 {{- $configurations := fromYaml (include "configurations" .) }}
+{{- $extraCaData := dict }}
+{{- if .Values.global.extraCaCertificates.enabled }}
+{{- $extraCaData = (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+{{- end }}
 {{- $no_proxy_envar_list := (include "no_proxy_envar_list" .) -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -83,6 +87,9 @@ spec:
           periodSeconds: 3
         env:
         {{- include "apiauth.serverEnv" . | nindent 8 }}
+        {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" $extraCaData "env" .Values.kubescape.env) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- if .Values.kubescape.resources.limits.memory }}
         - name: GOMEMLIMIT
           value: {{ include "kubescape-operator.gomemlimit" (dict "memory" .Values.kubescape.resources.limits.memory "percentage" .Values.kubescape.gomemlimitPercentage) | quote }}
@@ -115,7 +122,11 @@ spec:
         {{- end }}
         {{- range .Values.kubescape.env }}
         - name: {{ .name }}
+        {{- if and .valueFrom (kindIs "invalid" .value) }}
+          valueFrom: {{- toYaml .valueFrom | nindent 12 }}
+        {{- else }}
           value: {{ include "kubescape-operator.envValue" .value }}
+        {{- end }}
         {{- end }}
 
         {{- /* Check configuration to use a Secret if provided */}}
@@ -274,10 +285,14 @@ spec:
           subPath: ca-certificates.crt
 {{- end }}
 {{- if .Values.global.extraCaCertificates.enabled }}
-    {{- range $key, $value := (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+    {{- range $key, $value := $extraCaData }}
         - name: extra-ca-certificates
           mountPath: /etc/ssl/certs/{{ $key }}
           subPath: {{ $key }}
+    {{- else }}
+        - name: extra-ca-certificates
+          mountPath: /etc/ssl/extra-certs
+          readOnly: true
     {{- end }}
 {{- end }}
       volumes:

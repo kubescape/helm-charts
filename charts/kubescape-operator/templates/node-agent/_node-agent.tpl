@@ -40,6 +40,7 @@ fails its gateway health probe (400 ms) and /livez. Raises only chart defaults, 
 Node Agent Environment Variables
 Parameters:
   - Values: .Values
+  - extraCaData: data of the extra CA Secret, see kubescape-operator.extraCaCertDirEnv
   - components: $components
   - no_proxy_envar_list: the no_proxy list
   - autoscalerMode: boolean
@@ -145,6 +146,9 @@ When no CPU limit is set, kubelet substitutes the node's allocatable CPU here.
 - name: API_URL
   value: "https://{{ .Values.server }}"
 {{- end }}
+{{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" .extraCaData "env" .Values.nodeAgent.env) }}
+{{ . }}
+{{- end }}
 {{- range .Values.nodeAgent.env }}
 {{- if .autoscalerMode }}
 - {{ toYaml . | nindent 2 | trim }}
@@ -165,6 +169,7 @@ When no CPU limit is set, kubelet substitutes the node's allocatable CPU here.
 Node Agent Volume Mounts
 Parameters:
   - Values: .Values
+  - extraCaData: data of the extra CA Secret, see kubescape-operator.extraCaCertDirEnv
   - components: $components
 */}}
 {{- define "node-agent.volumeMounts" -}}
@@ -190,7 +195,7 @@ Parameters:
 {{ list $mount | toYaml | trim }}
 {{- end }}
 {{- end }}
-{{- if include "sandboxGateway.netnsUpstream" . }}
+{{- if include "sandboxGateway.netnsConnector" . }}
 {{- /* Symlink links need no propagation. /var/run/netns is read through /host. */}}
 - name: sandbox-gateway-netns-links
   mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
@@ -224,10 +229,14 @@ Parameters:
   readOnly: true
 {{- end }}
 {{- if .Values.global.extraCaCertificates.enabled }}
-{{- range $key, $value := (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+{{- range $key, $value := .extraCaData }}
 - name: extra-ca-certificates
   mountPath: /etc/ssl/certs/{{ $key }}
   subPath: {{ $key }}
+  readOnly: true
+{{- else }}
+- name: extra-ca-certificates
+  mountPath: /etc/ssl/extra-certs
   readOnly: true
 {{- end }}
 {{- end }}
@@ -237,6 +246,7 @@ Parameters:
 Node Agent Container
 Parameters:
   - Values: .Values
+  - extraCaData: data of the extra CA Secret, see kubescape-operator.extraCaCertDirEnv
   - components: $components
   - no_proxy_envar_list: the no_proxy list
   - autoscalerMode: boolean
@@ -268,7 +278,7 @@ Parameters:
   resources:
     {{- include "node-agent.resources" (dict "autoscalerMode" .autoscalerMode "resources" .resources "Values" .Values) | nindent 4 }}
   env:
-    {{- include "node-agent.env" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
+    {{- include "node-agent.env" (dict "Values" .Values "extraCaData" .extraCaData "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
   securityContext:
     runAsUser: 0
     privileged: {{ .Values.nodeAgent.privileged }}
@@ -295,13 +305,14 @@ Parameters:
       type: {{ .Values.nodeAgent.seLinuxType }}
       {{- end }}
   volumeMounts:
-    {{- include "node-agent.volumeMounts" (dict "Values" .Values "Release" .Release "components" .components) | nindent 4 }}
+    {{- include "node-agent.volumeMounts" (dict "Values" .Values "extraCaData" .extraCaData "Release" .Release "components" .components) | nindent 4 }}
 {{- end -}}
 
 {{/*
 SBOM Scanner Sidecar Container (optional)
 Parameters:
   - Values: .Values
+  - extraCaData: data of the extra CA Secret, see kubescape-operator.extraCaCertDirEnv
   - components: $components
   - no_proxy_envar_list: the no_proxy list
 */}}
@@ -323,6 +334,9 @@ Parameters:
   resources:
 {{ toYaml .Values.nodeAgent.sbomScanner.resources | indent 4 }}
   env:
+    {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" .extraCaData "env" list) }}
+    {{- . | nindent 4 }}
+    {{- end }}
     {{- if .Values.nodeAgent.sbomScanner.resources.limits.memory }}
     - name: GOMEMLIMIT
       value: {{ include "kubescape-operator.gomemlimit" (dict "memory" .Values.nodeAgent.sbomScanner.resources.limits.memory "percentage" .Values.nodeAgent.gomemlimitPercentage) | quote }}
@@ -391,10 +405,14 @@ Parameters:
       readOnly: true
   {{- end }}
   {{- if .Values.global.extraCaCertificates.enabled }}
-  {{- range $key, $value := (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+  {{- range $key, $value := .extraCaData }}
     - name: extra-ca-certificates
       mountPath: /etc/ssl/certs/{{ $key }}
       subPath: {{ $key }}
+      readOnly: true
+  {{- else }}
+    - name: extra-ca-certificates
+      mountPath: /etc/ssl/extra-certs
       readOnly: true
   {{- end }}
   {{- end }}
@@ -447,11 +465,31 @@ Parameters:
     - key: namespaceFilters.json
       path: namespaceFilters.json
 {{- end }}
-{{- if include "sandboxGateway.netnsUpstream" . }}
+{{- if include "sandboxGateway.netnsConnector" . }}
 - name: sandbox-gateway-netns-links
   hostPath:
     path: {{ include "sandboxGateway.netnsLinkDir" . }}
     type: DirectoryOrCreate
+- name: netns-connector-run
+  hostPath:
+    path: {{ include "sandboxGateway.netnsConnectorDir" . }}
+    type: DirectoryOrCreate
+- name: netns-connector-netns
+  hostPath:
+    path: /var/run/netns
+    type: DirectoryOrCreate
+- name: netns-connector-bpffs
+  hostPath:
+    path: /sys/fs/bpf
+    type: Directory
+- name: netns-connector-cgroup
+  hostPath:
+    path: /sys/fs/cgroup
+    type: Directory
+# Mounted over the service account token's path in the connector, which needs no Kubernetes API access.
+- name: netns-connector-no-token
+  emptyDir:
+    sizeLimit: 1Mi
 {{- end }}
 {{- include "fenceSelector.volumes" . }}
 {{- if .Values.nodeAgent.volumes }}
@@ -611,11 +649,18 @@ initContainers:
 {{- end }}
 volumes:
 {{ include "node-agent.volumes" (dict "Values" .Values "Release" .Release "components" .components) | trim | nindent 0 }}
+{{- $extraCaData := dict }}
+{{- if .Values.global.extraCaCertificates.enabled }}
+{{- $extraCaData = (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+{{- end }}
 containers:
 {{- if .includeSbomScanner }}
-{{ include "node-agent.sbomScannerContainer" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list) | trim | nindent 0 }}
+{{ include "node-agent.sbomScannerContainer" (dict "Values" .Values "extraCaData" $extraCaData "components" .components "no_proxy_envar_list" .no_proxy_envar_list) | trim | nindent 0 }}
 {{- end }}
-{{ include "node-agent.container" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
+{{ include "node-agent.container" (dict "Values" .Values "extraCaData" $extraCaData "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
+{{- if include "sandboxGateway.netnsConnector" . }}
+{{ include "node-agent.netnsConnectorContainer" . | trim | nindent 0 }}
+{{- end }}
 nodeSelector:
 {{- if .autoscalerMode }}
   kubernetes.io/os: linux
@@ -721,3 +766,68 @@ template:
     {{- include "node-agent.podSpec" (dict "Values" .Values "Chart" .Chart "Release" .Release "Capabilities" .Capabilities "components" .components "checksums" .checksums "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources "nodeSelector" .nodeSelector "includeSbomScanner" .includeSbomScanner) | nindent 4 }}
 {{- end -}}
 
+
+
+{{/*
+Netns connector container: opens the sandbox gateway's upstream sockets in the source pod's network
+namespace for the gateway's Envoy, which holds no capability. node-agent guards its cgroup.
+Parameters: the root context.
+*/}}
+{{- define "node-agent.netnsConnectorContainer" -}}
+{{- $c := .Values.sandboxGateway.netnsUpstream.connector }}
+- name: netns-connector
+  image: "{{ .Values.nodeAgent.image.repository }}:{{ .Values.nodeAgent.image.tag }}"
+  imagePullPolicy: {{ .Values.nodeAgent.image.pullPolicy }}
+  command: ["/usr/bin/netns-connector"]
+  args:
+    - --socket={{ include "sandboxGateway.netnsConnectorDir" . }}/connector.sock
+    - --link-dir={{ include "sandboxGateway.netnsLinkDir" . }}
+    - --pin-dir={{ include "sandboxGateway.pinDir" . }}
+  # Ready once node-agent's guard is attached to this container's cgroup; it serves nothing before.
+  readinessProbe:
+    exec:
+      command: ["/usr/bin/netns-connector", "-check"]
+    periodSeconds: 10
+    timeoutSeconds: 5
+  resources:
+    {{- toYaml $c.resources | nindent 4 }}
+  securityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+      # setns (SYS_ADMIN), setfsuid (SETUID), the pod's namespace and the host cgroup namespace (SYS_PTRACE),
+      # BPF_PROG_QUERY on its own cgroup (NET_ADMIN), the socket's group (CHOWN).
+      add: ["SYS_ADMIN", "SETUID", "SYS_PTRACE", "NET_ADMIN", "CHOWN"]
+    # The same SELinux type as node-agent: setns, bpf and ptrace on enforcing nodes.
+    seLinuxOptions:
+      {{- if .autoscalerMode }}
+      type: "{{`{{ .SELinuxType }}`}}"
+      {{- else }}
+      type: {{ .Values.nodeAgent.seLinuxType }}
+      {{- end }}
+  volumeMounts:
+    - name: netns-connector-run
+      mountPath: {{ include "sandboxGateway.netnsConnectorDir" . }}
+    - name: sandbox-gateway-netns-links
+      mountPath: {{ include "sandboxGateway.netnsLinkDir" . }}
+      readOnly: true
+      mountPropagation: HostToContainer
+    - name: netns-connector-netns
+      mountPath: /var/run/netns
+      readOnly: true
+      mountPropagation: HostToContainer
+    - name: netns-connector-bpffs
+      mountPath: /sys/fs/bpf
+      readOnly: true
+      mountPropagation: HostToContainer
+    - name: netns-connector-cgroup
+      mountPath: /sys/fs/cgroup
+      readOnly: true
+    # Keeps node-agent's service account token out: the API server does not inject it over a mount here.
+    - name: netns-connector-no-token
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
+{{- end -}}

@@ -122,9 +122,9 @@
 {{- if $sandboxPolicy.enabled }}
 {{- /* node-agent v0.3.389 and later run the compiled-in exec product image and read neither sandboxPolicyImage
      nor sandboxPolicyControlRoot; earlier releases refuse to start without them. A non-version tag counts as
-     current. */}}
+     current, and so does any tag with sandboxPolicy.privateBuild (a build versioned on its own line). */}}
 {{- $agentTag := first (splitList "@" (toString .Values.nodeAgent.image.tag)) }}
-{{- $agentVersion := regexFind "^v?[0-9]+\\.[0-9]+\\.[0-9]+" $agentTag }}
+{{- $agentVersion := ternary "" (regexFind "^v?[0-9]+\\.[0-9]+\\.[0-9]+" $agentTag) (eq (toString $sandboxPolicy.privateBuild) "true") }}
 {{- $legacyAgent := and $agentVersion (semverCompare "<0.3.389" $agentVersion) }}
 {{- if and $taint.enabled $agentVersion (semverCompare "<0.3.426" $agentVersion) }}
 {{- fail (printf "nodeAgent.sandboxPolicy.startGate.startupTaint needs node-agent v0.3.426 or later (an older node-agent never removes the taint, so the nodes would take no new pods), got %s" $agentTag) }}
@@ -246,6 +246,10 @@ data:
         "sandboxPolicyGatewayEnabled": true,
         "sandboxPolicyGatewayListenPort": {{ $gw.listenerPort | int }},
         "sandboxPolicyGatewayHealthPort": {{ $gw.healthPort | int }},
+        {{- if include "sandboxGateway.handoff" . }}
+        "sandboxPolicyGatewayHandoffPort": {{ $gw.handoffPort | int }},
+        "sandboxPolicyGatewayHandoffHealthPort": {{ $gw.handoffHealthPort | int }},
+        {{- end }}
         "sandboxPolicyGatewayProcessorGID": {{ include "sandboxGateway.processorGID" . }},
         "sandboxPolicyGatewayTrustNamespace": {{ .Values.ksNamespace | toJson }},
         "sandboxPolicyGatewayProbeInterval": {{ $gw.gate.probeInterval | toJson }},
@@ -256,9 +260,13 @@ data:
         "sandboxPolicyGatewayProxyNamespace": {{ .Values.ksNamespace | toJson }},
         "sandboxPolicyGatewayProxyPodSelector": {{ include "sandboxGateway.podSelector" . | toJson }},
         "sandboxPolicyGatewayProxyAllowedDestinations": {{ default list $gw.outboundLimit.allowedDestinations | toJson }},
-        {{- if include "sandboxGateway.netnsUpstream" . }}
+        {{- if dig "ipv6" "enabled" false $gw }}
+        "sandboxPolicyGatewayIPv6": true,
+        {{- end }}
+        {{- if include "sandboxGateway.netnsConnector" . }}
         "sandboxPolicyGatewayNetnsUpstream": true,
         "sandboxPolicyGatewayNetnsLinkDir": {{ include "sandboxGateway.netnsLinkDir" . | toJson }},
+        "sandboxPolicyGatewayNetnsConnectorContainer": "netns-connector",
         {{- end }}
         {{- end }}
         {{- end }}

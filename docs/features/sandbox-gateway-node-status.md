@@ -14,6 +14,14 @@ The same release also carries the `http` section of `SandboxPolicy` and
 fields on apply, so anything that delivers an `http` section must require
 chart 1.42.2 or later.
 
+The `http` block of `SandboxPolicyNodeStatus` also has an optional
+`failOpenWindows` list: the node's latest health-gate windows, at most 8, each
+with `openedAt` and, once closed, `closedAt`. node-agent writes it, so the
+backend sees a window that opened and closed between two synchronizer sends. A
+cluster on an older chart prunes the list without an error. node-agent then
+writes the rest of the report as before, and the backend sees only the `gate`
+value, as before the list existed.
+
 Like the other four, the CRD carries `helm.sh/resource-policy: keep` and is
 rendered whether or not any capability is enabled. Installing it enables nothing.
 

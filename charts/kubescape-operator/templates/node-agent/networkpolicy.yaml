@@ -33,6 +33,53 @@ spec:
     - ports:
         - port: {{ .Values.sandboxGateway.healthPort }}
           protocol: TCP
+        {{- if include "sandboxGateway.handoff" . }}
+        - port: {{ .Values.sandboxGateway.handoffHealthPort }}
+          protocol: TCP
+        {{- else if .Values.sandboxGateway.drainingHealthPort }}
+        - port: {{ .Values.sandboxGateway.drainingHealthPort }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- /* config.json ends with nodeAgent.config.extra: an "exporters" object there replaces the whole
+    chart-managed one. node-agent does not look at the case of the keys. */}}
+    {{- $exporters := dict "alertmanagerexporterurls" .Values.nodeAgent.config.alertManagerExporterUrls "syslogexporterurl" .Values.nodeAgent.config.syslogExporterURL }}
+    {{- range $key, $override := .Values.nodeAgent.config.extra }}
+    {{- if eq (lower $key) "exporters" }}
+    {{- $exporters = dict }}
+    {{- range $name, $value := $override }}
+    {{- $_ := set $exporters (lower $name) $value }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- $alertmanagerPorts := list }}
+    {{- $alertmanagerUrls := $exporters.alertmanagerexporterurls | default list }}
+    {{- if kindIs "string" $alertmanagerUrls }}
+    {{- /* node-agent splits a plain string at the commas */}}
+    {{- $alertmanagerUrls = splitList "," $alertmanagerUrls }}
+    {{- end }}
+    {{- range $alertmanagerUrls }}
+    {{- /* host:port or http(s)://host[:port][/prefix] */}}
+    {{- $defaultPort := ternary "443" "80" (hasPrefix "https://" (lower .)) }}
+    {{- $host := regexReplaceAll "[/?#].*$" (regexReplaceAll "^[a-zA-Z]+://" . "") "" }}
+    {{- $alertmanagerPorts = append $alertmanagerPorts (regexFind "[0-9]+$" (regexFind ":[0-9]+$" $host) | default $defaultPort | atoi) }}
+    {{- end }}
+    {{- with $alertmanagerPorts | uniq }}
+    # Alerts to the alertManagerExporterUrls of node-agent. Ports-only, like the
+    # OTLP rule below: Alertmanager usually runs in another namespace.
+    - ports:
+        {{- range . }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- with regexFind ":[0-9]+$" ($exporters.syslogexporterurl | default "" | trimSuffix "/") }}
+    # Alerts to the syslogExporterURL of node-agent. SYSLOG_PROTOCOL can select either protocol.
+    - ports:
+        - port: {{ trimPrefix ":" . | atoi }}
+          protocol: UDP
+        - port: {{ trimPrefix ":" . | atoi }}
+          protocol: TCP
     {{- end }}
     {{- if .Values.configurations.otelUrl }}
     # OTLP export to configurations.otelUrl (gRPC 4317 / HTTP 4318). Ports-only
