@@ -153,6 +153,36 @@ If a tool outside the chart calls a Kubescape pod directly, add your own Network
 `global.networkPolicy.enabled=false`. See [Network policies](https://github.com/kubescape/helm-charts/blob/main/docs/features/network-policies.md)
 for the exact rules and the opt-in egress rules.
 
+## External VEX subscriptions
+
+Enable `capabilities.vexSources=enable` only with operator and kubevuln images that support
+`VEXSource`, vulnerability scanning enabled and `storage.enabled=true`. The chart installs the
+CRD on a new installation. For an existing release, follow [Upgrade](#upgrade) to apply
+`crds/vex-source.crd.yaml` first. The feature is disabled by default.
+
+Only trusted administrators should manage sources in the installation namespace
+(`ksNamespace`). A source can affect every workload that uses a matching image.
+Provide a public HTTPS URL for one OpenVEX or CSAF JSON document up to 512 KiB.
+Keep credentials out of the URL. Use a fully qualified image repository or a prefix ending in `/*`.
+
+```yaml
+apiVersion: kubescape.io/v1beta1
+kind: VEXSource
+metadata:
+  name: vendor
+  namespace: kubescape
+spec:
+  url: https://vendor.example.com/openvex.json
+  format: openvex
+  imageMatch: ["registry.example.com/team/*"]
+  refreshInterval: 6h
+```
+
+Set `format: csaf` for a CSAF advisory. Refresh intervals range from 5 minutes to 24 hours.
+Check `kubectl get vexsources -n kubescape` for readiness. Kubevuln refreshes the document,
+and the operator requests an image rescan when usable sources change. Delete sources and
+allow that rescan to finish before disabling the feature to refresh stored results.
+
 ## Upgrade
 
 `helm upgrade` updates everything in the chart **except** the CRDs under `crds/`. Helm installs those

@@ -1,0 +1,86 @@
+suite: External VEX subscriptions
+templates:
+  - configs/cloudapi-configmap.yaml
+  - configs/components-configmap.yaml
+  - kubevuln/role.yaml
+  - operator/role.yaml
+set:
+  unittest: true
+  clusterName: kind-kind
+tests:
+  - it: leaves ingestion off by default
+    asserts:
+      - notMatchRegex:
+          path: data.clusterData
+          pattern: '"vexSourceController"'
+        template: configs/cloudapi-configmap.yaml
+      - notExists:
+          path: rules[?(@.resources[0] == "vexsources")]
+        template: operator/role.yaml
+      - notExists:
+          path: rules[?(@.resources[0] == "vexsources")]
+        template: kubevuln/role.yaml
+      - notExists:
+          path: rules[?(@.resources[0] == "vexsources/status")]
+        template: kubevuln/role.yaml
+  - it: limits subscription reads and status writes to the installation namespace
+    set:
+      capabilities.vexSources: enable
+      ksNamespace: scanner
+    asserts:
+      - matchRegex:
+          path: data.clusterData
+          pattern: '"vexSourceController": true'
+        template: configs/cloudapi-configmap.yaml
+      - matchRegex:
+          path: data.capabilities
+          pattern: '"vexSources":"enable"'
+        template: configs/components-configmap.yaml
+      - equal:
+          path: metadata.namespace
+          value: scanner
+        template: operator/role.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: [kubescape.io]
+            resources: [vexsources]
+            verbs: [list, watch]
+        template: operator/role.yaml
+      - notExists:
+          path: rules[?(@.resources[0] == "vexsources/status")]
+        template: operator/role.yaml
+      - equal:
+          path: metadata.namespace
+          value: scanner
+        template: kubevuln/role.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: [kubescape.io]
+            resources: [vexsources]
+            verbs: [get, list, watch]
+        template: kubevuln/role.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: [kubescape.io]
+            resources: [vexsources/status]
+            verbs: [update]
+        template: kubevuln/role.yaml
+  - it: rejects subscriptions without storage
+    set:
+      capabilities.vexSources: enable
+      storage.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: capabilities.vexSources requires capabilities.vulnerabilityScan=enable and storage.enabled=true
+        template: configs/cloudapi-configmap.yaml
+  - it: rejects subscriptions without vulnerability scanning
+    set:
+      capabilities.vexSources: enable
+      capabilities.vulnerabilityScan: disable
+    asserts:
+      - failedTemplate:
+          errorMessage: capabilities.vexSources requires capabilities.vulnerabilityScan=enable and storage.enabled=true
+        template: configs/cloudapi-configmap.yaml

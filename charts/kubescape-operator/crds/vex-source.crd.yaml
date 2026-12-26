@@ -1,0 +1,88 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: vexsources.kubescape.io
+spec:
+  group: kubescape.io
+  names:
+    plural: vexsources
+    singular: vexsource
+    kind: VEXSource
+  scope: Namespaced
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Ready
+          type: boolean
+          jsonPath: .status.ready
+        - name: Reason
+          type: string
+          jsonPath: .status.reason
+        - name: LastAttempt
+          type: date
+          jsonPath: .status.lastAttempt
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [url, imageMatch]
+              properties:
+                url:
+                  type: string
+                  description: HTTPS URL of one vendor document, without credentials.
+                  maxLength: 2048
+                  pattern: '^https://[^/@?#\s]+(/[^#\s]*)?$'
+                format:
+                  type: string
+                  enum: [openvex, csaf]
+                  default: openvex
+                refreshInterval:
+                  type: string
+                  default: 6h
+                  pattern: '^[1-9][0-9]{0,3}[mh]$'
+                  maxLength: 5
+                  x-kubernetes-validations:
+                    - rule: "duration(self) >= duration('5m') && duration(self) <= duration('24h')"
+                      message: refreshInterval must be between 5m and 24h
+                imageMatch:
+                  type: array
+                  description: Fully qualified repositories or registry and path prefixes ending in /*.
+                  minItems: 1
+                  maxItems: 64
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    maxLength: 255
+                    pattern: '^[a-z0-9.-]+(:[0-9]+)?/([a-z0-9._-]+/)*([a-z0-9._-]+|\*)$'
+            status:
+              type: object
+              properties:
+                observedGeneration:
+                  type: integer
+                  format: int64
+                ready:
+                  type: boolean
+                reason:
+                  type: string
+                  maxLength: 64
+                lastAttempt:
+                  type: string
+                  format: date-time
+                validUntil:
+                  type: string
+                  format: date-time
+                digest:
+                  type: string
+                  pattern: '^[a-f0-9]{64}$'
+                document:
+                  description: Base64 of the validated vendor JSON, at most 512 KiB before encoding.
+                  type: string
+                  format: byte
+                  maxLength: 699052
