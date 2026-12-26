@@ -382,7 +382,7 @@ tests:
             value: "true"
         template: operator/deployment.yaml
 
-  - it: a GKE allowlist that supports the token keeps the mount and the check
+  - it: renders the API token, SBOM proxy and both CPU limits in GKE allowlist mode
     set:
       unittest: true
       clusterName: kind-kind
@@ -390,9 +390,36 @@ tests:
       account: 11111111-1111-1111-1111-111111111111
       accessKey: secret
       nodeAgent.gke.allowlist.enabled: true
-      nodeAgent.gke.allowlist.name: armo-kubescape-node-agent-1.43
+      nodeAgent.gke.allowlist.name: armo-kubescape-node-agent-1.43-v2
       nodeAgent.gke.allowlist.supportsApiToken: true
+      capabilities.nodeSbomGeneration: enable
+      nodeAgent.sbomScanner.enabled: true
+      global.httpsProxy: http://proxy.example:3128
+      global.noProxy: registry.internal.example
     asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].env
+          content:
+            name: HTTPS_PROXY
+            value: http://proxy.example:3128
+        template: node-agent/daemonset.yaml
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].env[?(@.name == "no_proxy")].value
+          pattern: '(^|,)registry[.]internal[.]example(,|$)'
+        template: node-agent/daemonset.yaml
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "sbom-scanner")].env
+          content: &cpuLimit
+            name: CPU_LIMIT_MILLIS
+            valueFrom:
+              resourceFieldRef:
+                resource: limits.cpu
+                divisor: 1m
+        template: node-agent/daemonset.yaml
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].env
+          content: *cpuLimit
+        template: node-agent/daemonset.yaml
       - contains:
           path: spec.template.spec.volumes
           content:

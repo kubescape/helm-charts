@@ -4,8 +4,11 @@ Scripts for maintaining the GKE Autopilot **WorkloadAllowlists** that let the no
 Autopilot clusters. Background: [running the node-agent on GKE Autopilot](https://kubescape.io/docs/integrations/kubescape-integration-with-cloud-providers/running-armokubescape-node-agents-on-gke-autopilot-clusters/).
 
 The approved allowlists live in ARMO's Google-managed (Gerrit) repo `gke-ap-allowlist/ARMO`. A copy of
-the current approved allowlist for this chart is vendored under [`../../gke-allowlist/`](../../gke-allowlist/)
-so CI can check the chart against it without network/auth.
+the merged `1.43-v2` allowlist is vendored under [`../../gke-allowlist/`](../../gke-allowlist/)
+so CI can check the chart against it without network/auth. The chart default remains `1.40-v2`
+until Google rolls out `1.43-v2`. The drift check renders the name from the supplied allowlist
+and enables the projected API token mount for that check. A passing check does not establish
+cluster availability.
 
 ## Why this matters
 
@@ -20,7 +23,7 @@ gradual rollout). The release drift gate (below) catches that before release.
 | Script | Purpose |
 |--------|---------|
 | `allowlist-drift.py` | Classify a chart render vs an allowlist as `no-op` / `digest-only` / `spec-drift`. Exit 2 on spec-drift (CI-gate friendly). |
-| `check-drift.sh` | Wrapper script the release CI calls: renders the node-agent with all optional features on and runs `allowlist-drift.py`. |
+| `check-drift.sh` | Wrapper script the release CI calls: renders in Autopilot allowlist mode with all optional features on, including proxy and SBOM sidecar together, and runs `allowlist-drift.py`. |
 | `build-allowlists.py` | (allowlist-repo side) Assemble final WorkloadAllowlist files from GKE-generated baselines + value overlays + image digests. |
 | `refresh-digests.py` | (allowlist-repo side) Append newly-released node-agent image SHA-256 digests to an approved allowlist's mutable `containerImageDigests` field. |
 
@@ -29,7 +32,7 @@ gradual rollout). The release drift gate (below) catches that before release.
 ```bash
 # public kubescape chart
 scripts/gke-allowlist/check-drift.sh charts/kubescape-operator \
-  gke-allowlist/armo-kubescape-node-agent-1.40-v2.yaml
+  gke-allowlist/armo-kubescape-node-agent-1.43-v2.yaml
 ```
 Exit 0 = covered; exit 2 = drift (the render needs something the allowlist lacks — the output names
 each missing env/mount/container).
@@ -42,9 +45,14 @@ differ enough to break the render outright: Helm ≤ 3.10 is built with Go < 1.1
 on the default `version: latest` — without a token it can't resolve "latest" and silently installs
 v3.9.0.
 
-## When the drift gate fails on a release
+## Handling drift on a release
 
-### If the failure is digest-only (`CLASS: digest-only`)
+### Digest updates (`CLASS: digest-only`)
+
+The release gate checks the workload spec. To check image digests separately, run
+`allowlist-drift.py` with `--check-digests` and the same chart and values. This requires
+`skopeo` and registry access. An incomplete lookup exits 1. A digest-only result exits 0.
+
 `containerImageDigests` is mutable on approved allowlists, so no new allowlist version is required:
 1. Run `scripts/gke-allowlist/refresh-digests.py -t <tag> --apply gke-allowlist/*.yaml` (e.g. `-t v0.3.285`; omit `-t` to discover recent releases, or point `$GKE_ALLOWLIST_REPO` to your allowlist checkout) to append the new digests.
 2. Push the updated allowlist to Gerrit (`refs/for/main`) and update the vendored copy under `gke-allowlist/`.
@@ -54,7 +62,7 @@ The node-agent's privileged surface changed and needs a **new allowlist version*
 1. Create it in the `ARMO` allowlist repo (see `build-allowlists.py` / the process runbook), open a
    Gerrit change, and get it approved.
 2. Update the vendored copy under `gke-allowlist/` to match, and bump the chart's
-   `nodeAgent.gke.allowlist.name` default.
+   `nodeAgent.gke.allowlist.name` default once Google has rolled out that allowlist.
 3. Re-run the release with the **`BYPASS_ALLOWLIST_DRIFT`** input set to `true` ("set as pass after
    you opened Gerrit to allowlist") while the new allowlist works through approval + rollout.
 
