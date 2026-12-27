@@ -476,3 +476,84 @@ tests:
           content:
             name: PLAIN
             value: "1"
+
+  - it: prefers explicit values over valueFrom in kubescape.env
+    template: kubescape/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubescape.env: &explicitValues
+        - name: EMPTY
+          value: ""
+          valueFrom: &source
+            fieldRef:
+              fieldPath: metadata.name
+        - name: FALSE_VALUE
+          value: false
+          valueFrom: *source
+        - name: ZERO
+          value: 0
+          valueFrom: *source
+        - name: TEXT
+          value: custom
+          valueFrom: *source
+    asserts: &expectExplicitValues
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EMPTY
+            value: ""
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FALSE_VALUE
+            value: "false"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ZERO
+            value: "0"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TEXT
+            value: custom
+
+  - it: prefers explicit values over valueFrom in kubevuln.env
+    template: kubevuln/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      kubevuln.env: *explicitValues
+    asserts: *expectExplicitValues
+
+  - it: prefers explicit values over valueFrom in operator.env
+    template: operator/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      operator.env: *explicitValues
+    asserts: *expectExplicitValues
+
+  - it: prefers explicit values over valueFrom in synchronizer.env
+    template: synchronizer/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      server: api.example
+      account: 11111111-1111-1111-1111-111111111111
+      accessKey: secret
+      synchronizer.env: *explicitValues
+    asserts: *expectExplicitValues
