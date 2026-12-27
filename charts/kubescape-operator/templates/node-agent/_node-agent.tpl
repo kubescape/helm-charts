@@ -184,11 +184,14 @@ Parameters:
   mountPath: /etc/namespace-filters
   readOnly: true
 {{- end }}
-{{- $sandboxPolicy := dig "sandboxPolicy" "enabled" false .Values.nodeAgent }}
+{{- /*
+Host-path mounts default to HostToContainer so host unmounts propagate into
+node-agent; a user-set mountPropagation always wins.
+*/}}
 {{- range $mounts := list (.Values.volumeMounts | default list) (.Values.nodeAgent.volumeMounts | default list) }}
 {{- range $mounts }}
 {{- $mount := . }}
-{{- if and $sandboxPolicy (has $mount.mountPath (list "/host" "/run")) (not $mount.mountPropagation) }}
+{{- if and (has $mount.mountPath (list "/host" "/var/lib/kubelet" "/run" "/var")) (not $mount.mountPropagation) }}
 {{- /* merge keeps existing keys: a user-set mountPropagation always wins */ -}}
 {{- $mount = merge (dict "mountPropagation" "HostToContainer") $mount }}
 {{- end }}

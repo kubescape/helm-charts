@@ -1127,10 +1127,9 @@ nodeAgent:
   # - writes the sandboxPolicy* keys below into the node-agent config;
   # - grants node-agent the SandboxPolicy RBAC (read SandboxPolicy,
   #   ClusterSandboxPolicy and SandboxPolicyClasses; create SandboxPolicyNodeStatus
-  #   and update its status);
-  # - sets mountPropagation: HostToContainer on the node-agent /host and /run
-  #   volumeMounts, which node-agent sandbox policy requires (it fails closed
-  #   without it).
+  #   and update its status).
+  # node-agent sandbox policy requires mountPropagation: HostToContainer on
+  # /host and /run, which the node-agent volumeMounts set by default.
   # Requires the SandboxPolicy CRDs (templates/sandbox-policy-crds/) and a
   # node-agent release with kubescape/node-agent#1054 (exec); the privilege,
   # network and file sections need kubescape/node-agent#1067 (older releases
@@ -1667,17 +1666,24 @@ nodeAgent:
   seLinuxType: spc_t
 
   volumeMounts:
+    # The host-path mounts below (/host, /var/lib/kubelet, /run, /var) default to
+    # mountPropagation: HostToContainer so host unmounts propagate into
+    # node-agent; a user-set mountPropagation always wins.
     - mountPath: /host
       name: host
       readOnly: true
+      mountPropagation: HostToContainer
     - mountPath: /var/lib/kubelet
       name: kubeletdir
+      mountPropagation: HostToContainer
     - mountPath: /run
       name: run
+      mountPropagation: HostToContainer
       # readOnly: false # Must be writable for the node-agent to open container runtime socket for writing
     - mountPath: /var
       name: var
       readOnly: true
+      mountPropagation: HostToContainer
     - mountPath: /lib/modules
       name: modules
       readOnly: true
