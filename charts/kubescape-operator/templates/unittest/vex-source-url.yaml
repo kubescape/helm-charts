@@ -1,0 +1,15 @@
+{{- /* CRDs are static files. Exercise the shipped pattern with Helm's Go regexp engine. */ -}}
+{{- if and .Values.unittest .Values.unittestHarness }}
+{{- with .Values.unittestHarness.vexSourceURLs }}
+{{- $crd := $.Files.Get "crds/vex-source.crd.yaml" | fromYaml }}
+{{- $spec := (index $crd.spec.versions 0).schema.openAPIV3Schema.properties.spec }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vex-source-url-test
+data:
+  {{- range $name, $url := . }}
+  {{ $name }}: {{ mustRegexMatch $spec.properties.url.pattern $url | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

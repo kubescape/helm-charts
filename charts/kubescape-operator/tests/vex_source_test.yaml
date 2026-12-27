@@ -4,6 +4,7 @@ templates:
   - configs/components-configmap.yaml
   - kubevuln/role.yaml
   - operator/role.yaml
+  - unittest/vex-source-url.yaml
 set:
   unittest: true
   clusterName: kind-kind
@@ -84,3 +85,29 @@ tests:
       - failedTemplate:
           errorMessage: capabilities.vexSources requires capabilities.vulnerabilityScan=enable and storage.enabled=true
         template: configs/cloudapi-configmap.yaml
+  - it: rejects subscriptions without the operator that schedules rescans
+    set:
+      capabilities.vexSources: enable
+      capabilities.operator: disable
+    asserts:
+      - failedTemplate:
+          errorMessage: capabilities.vexSources requires capabilities.operator=enable for image rescans
+        template: configs/cloudapi-configmap.yaml
+  - it: accepts HTTPS queries with or without a path and rejects userinfo and fragments
+    set:
+      unittestHarness.vexSourceURLs:
+        query: https://vendor.example.com?document=openvex
+        path: https://vendor.example.com/doc?format=csaf
+        http: http://vendor.example.com?document=openvex
+        userinfo: https://user@vendor.example.com?document=openvex
+        fragment: https://vendor.example.com?document=openvex#part
+    asserts:
+      - equal:
+          path: data
+          value:
+            query: "true"
+            path: "true"
+            http: "false"
+            userinfo: "false"
+            fragment: "false"
+        template: unittest/vex-source-url.yaml

@@ -155,9 +155,11 @@ for the exact rules and the opt-in egress rules.
 
 ## External VEX subscriptions
 
-Enable `capabilities.vexSources=enable` only with operator and kubevuln images that support
-`VEXSource`, vulnerability scanning enabled and `storage.enabled=true`. The chart installs the
-CRD on a new installation. For an existing release, follow [Upgrade](#upgrade) to apply
+To use `capabilities.vexSources=enable`, choose operator and kubevuln images that support
+`VEXSource`. The chart requires `capabilities.operator=enable` for image rescans,
+`capabilities.vulnerabilityScan=enable` and `storage.enabled=true`.
+The chart installs the CRD on a new installation. For an existing release, follow
+[Upgrade](#upgrade) to apply
 `crds/vex-source.crd.yaml` first. The feature is disabled by default.
 
 Only trusted administrators should manage sources in the installation namespace
