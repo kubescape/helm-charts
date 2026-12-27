@@ -12,13 +12,13 @@ chart-release pipeline can classify each release without a cluster:
                 NOT present in the allowlist -> a NEW allowlist version is required
                 (Tier-2 gate should block the release until one is approved)
 
-Exit code: 0 for no-op/digest-only, 2 for spec-drift (CI-gate friendly).
+Exit code: 0 for no-op/digest-only, 1 for incomplete checks, 2 for spec-drift.
 
 Usage:
   allowlist-drift.py --chart <path> --allowlist <yaml> [--values f.yaml ...]
                      [--set k=v ...] [--wrapper] [--check-digests]
 """
-import argparse, re, shutil, subprocess, sys
+import argparse, json, re, subprocess, sys
 import yaml
 
 
@@ -81,19 +81,16 @@ def repo(image):
 
 
 def resolve_digest(image):
-    if shutil.which("skopeo") is None:
-        print("warning: skopeo not found; cannot resolve image digests", file=sys.stderr)
-        return None
     try:
         out = subprocess.run(["skopeo", "inspect", "--no-tags", f"docker://{image}"],
-                             capture_output=True, text=True, timeout=30)
-    except (subprocess.TimeoutExpired, OSError) as e:
-        print(f"warning: digest lookup failed for {image}: {e}", file=sys.stderr)
-        return None
-    if out.returncode != 0:
-        return None
-    import json
-    return json.loads(out.stdout).get("Digest", "").replace("sha256:", "")
+                             capture_output=True, text=True, timeout=30, check=True)
+        result = json.loads(out.stdout)
+    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        sys.exit(f"digest lookup failed for {image}: {exc}")
+    digest = result.get("Digest") if isinstance(result, dict) else None
+    if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        sys.exit(f"digest lookup failed for {image}: expected a SHA-256 digest")
+    return digest.split(":", 1)[1]
 
 
 def main():
@@ -139,12 +136,6 @@ def main():
         elif al["hostpaths"][name] != path:
             drift.append(f"hostPath '{name}': workload path {path} != allowlist {al['hostpaths'][name]}")
 
-    if args.check_digests:
-        for name, wc in wl["containers"].items():
-            d = resolve_digest(wc["image"])
-            if d and d not in al["digests"].get(name, set()):
-                digests_missing.append(f"{name}: {wc['image']} -> sha256:{d[:16]}… not in containerImageDigests")
-
     print(f"# drift report: {args.chart}")
     print(f"#   allowlist: {args.allowlist}")
     if drift:
@@ -152,6 +143,12 @@ def main():
         for d in drift:
             print(f"  - {d}")
         sys.exit(2)
+    if args.check_digests:
+        for name, wc in wl["containers"].items():
+            d = resolve_digest(wc["image"])
+            if d not in al["digests"].get(name, set()):
+                digests_missing.append(f"{name}: {wc['image']} -> sha256:{d[:16]}… not in containerImageDigests")
+
     if digests_missing:
         print("CLASS: digest-only  (append digests to existing allowlist)")
         for d in digests_missing:
