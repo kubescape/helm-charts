@@ -14,7 +14,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: no_proxy
-            value: "kubescape,kubevuln,node-agent,operator,kubernetes.default.svc.*,$(KUBERNETES_SERVICE_HOST)"
+            value: "kubescape,kubevuln,node-agent,operator,kubernetes.default.svc,kubernetes.default.svc.cluster.local,$(KUBERNETES_SERVICE_HOST)"
 
   - it: names the API server in the node-agent no_proxy without cluster access
     template: node-agent/daemonset.yaml
@@ -30,4 +30,21 @@ tests:
           path: spec.template.spec.containers[?(@.name == "node-agent")].env
           content:
             name: no_proxy
-            value: "kubescape,kubevuln,node-agent,operator,kubernetes.default.svc.*,$(KUBERNETES_SERVICE_HOST)"
+            value: "kubescape,kubevuln,node-agent,operator,kubernetes.default.svc,kubernetes.default.svc.cluster.local,$(KUBERNETES_SERVICE_HOST)"
+
+  - it: appends a custom API server domain without replacing the default exclusions
+    template: operator/deployment.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      global.httpsProxy: http://proxy.example:3128
+      global.noProxy: kubernetes.default.svc.corp.example
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: no_proxy
+            value: "kubescape,kubevuln,node-agent,operator,kubernetes.default.svc,kubernetes.default.svc.cluster.local,$(KUBERNETES_SERVICE_HOST),kubernetes.default.svc.corp.example"

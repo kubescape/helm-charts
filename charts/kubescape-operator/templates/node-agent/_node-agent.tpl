@@ -40,6 +40,7 @@ fails its gateway health probe (400 ms) and /livez. Raises only chart defaults, 
 Node Agent Environment Variables
 Parameters:
   - Values: .Values
+  - extraCaData: data of the extra CA Secret, see kubescape-operator.extraCaCertDirEnv
   - components: $components
   - no_proxy_envar_list: the no_proxy list
   - autoscalerMode: boolean
@@ -145,6 +146,9 @@ When no CPU limit is set, kubelet substitutes the node's allocatable CPU here.
 - name: API_URL
   value: "https://{{ .Values.server }}"
 {{- end }}
+{{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" .extraCaData "env" .Values.nodeAgent.env) }}
+{{ . }}
+{{- end }}
 {{- range .Values.nodeAgent.env }}
 {{- if .autoscalerMode }}
 - {{ toYaml . | nindent 2 | trim }}
@@ -165,6 +169,7 @@ When no CPU limit is set, kubelet substitutes the node's allocatable CPU here.
 Node Agent Volume Mounts
 Parameters:
   - Values: .Values
+  - extraCaData: data of the extra CA Secret, see kubescape-operator.extraCaCertDirEnv
   - components: $components
 */}}
 {{- define "node-agent.volumeMounts" -}}
@@ -224,10 +229,14 @@ Parameters:
   readOnly: true
 {{- end }}
 {{- if .Values.global.extraCaCertificates.enabled }}
-{{- range $key, $value := (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+{{- range $key, $value := .extraCaData }}
 - name: extra-ca-certificates
   mountPath: /etc/ssl/certs/{{ $key }}
   subPath: {{ $key }}
+  readOnly: true
+{{- else }}
+- name: extra-ca-certificates
+  mountPath: /etc/ssl/extra-certs
   readOnly: true
 {{- end }}
 {{- end }}
@@ -237,6 +246,7 @@ Parameters:
 Node Agent Container
 Parameters:
   - Values: .Values
+  - extraCaData: data of the extra CA Secret, see kubescape-operator.extraCaCertDirEnv
   - components: $components
   - no_proxy_envar_list: the no_proxy list
   - autoscalerMode: boolean
@@ -268,7 +278,7 @@ Parameters:
   resources:
     {{- include "node-agent.resources" (dict "autoscalerMode" .autoscalerMode "resources" .resources "Values" .Values) | nindent 4 }}
   env:
-    {{- include "node-agent.env" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
+    {{- include "node-agent.env" (dict "Values" .Values "extraCaData" .extraCaData "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | nindent 4 }}
   securityContext:
     runAsUser: 0
     privileged: {{ .Values.nodeAgent.privileged }}
@@ -295,13 +305,14 @@ Parameters:
       type: {{ .Values.nodeAgent.seLinuxType }}
       {{- end }}
   volumeMounts:
-    {{- include "node-agent.volumeMounts" (dict "Values" .Values "Release" .Release "components" .components) | nindent 4 }}
+    {{- include "node-agent.volumeMounts" (dict "Values" .Values "extraCaData" .extraCaData "Release" .Release "components" .components) | nindent 4 }}
 {{- end -}}
 
 {{/*
 SBOM Scanner Sidecar Container (optional)
 Parameters:
   - Values: .Values
+  - extraCaData: data of the extra CA Secret, see kubescape-operator.extraCaCertDirEnv
   - components: $components
   - no_proxy_envar_list: the no_proxy list
 */}}
@@ -323,6 +334,9 @@ Parameters:
   resources:
 {{ toYaml .Values.nodeAgent.sbomScanner.resources | indent 4 }}
   env:
+    {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" .extraCaData "env" list) }}
+    {{- . | nindent 4 }}
+    {{- end }}
     {{- if .Values.nodeAgent.sbomScanner.resources.limits.memory }}
     - name: GOMEMLIMIT
       value: {{ include "kubescape-operator.gomemlimit" (dict "memory" .Values.nodeAgent.sbomScanner.resources.limits.memory "percentage" .Values.nodeAgent.gomemlimitPercentage) | quote }}
@@ -391,10 +405,14 @@ Parameters:
       readOnly: true
   {{- end }}
   {{- if .Values.global.extraCaCertificates.enabled }}
-  {{- range $key, $value := (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+  {{- range $key, $value := .extraCaData }}
     - name: extra-ca-certificates
       mountPath: /etc/ssl/certs/{{ $key }}
       subPath: {{ $key }}
+      readOnly: true
+  {{- else }}
+    - name: extra-ca-certificates
+      mountPath: /etc/ssl/extra-certs
       readOnly: true
   {{- end }}
   {{- end }}
@@ -631,11 +649,15 @@ initContainers:
 {{- end }}
 volumes:
 {{ include "node-agent.volumes" (dict "Values" .Values "Release" .Release "components" .components) | trim | nindent 0 }}
+{{- $extraCaData := dict }}
+{{- if .Values.global.extraCaCertificates.enabled }}
+{{- $extraCaData = (lookup "v1" "Secret" .Values.ksNamespace .Values.global.extraCaCertificates.secretName).data }}
+{{- end }}
 containers:
 {{- if .includeSbomScanner }}
-{{ include "node-agent.sbomScannerContainer" (dict "Values" .Values "components" .components "no_proxy_envar_list" .no_proxy_envar_list) | trim | nindent 0 }}
+{{ include "node-agent.sbomScannerContainer" (dict "Values" .Values "extraCaData" $extraCaData "components" .components "no_proxy_envar_list" .no_proxy_envar_list) | trim | nindent 0 }}
 {{- end }}
-{{ include "node-agent.container" (dict "Values" .Values "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
+{{ include "node-agent.container" (dict "Values" .Values "extraCaData" $extraCaData "Release" .Release "components" .components "no_proxy_envar_list" .no_proxy_envar_list "autoscalerMode" .autoscalerMode "testingMode" .testingMode "resources" .resources) | trim | nindent 0 }}
 {{- if include "sandboxGateway.netnsConnector" . }}
 {{ include "node-agent.netnsConnectorContainer" . | trim | nindent 0 }}
 {{- end }}
