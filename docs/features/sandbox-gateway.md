@@ -494,7 +494,14 @@ webhook. The API server calls mutating configurations in name order, and the `0-
 it before `istio-sidecar-injector*` and `linkerd-proxy-injector-webhook-config`, which read the
 annotations it sets; `reinvocationPolicy: IfNeeded` covers an injector that runs first anyway.
 `failurePolicy: Ignore`: a pod the webhook did not prepare is left unbound by node-agent and
-goes direct. The release namespace and `kube-system` are excluded.
+goes direct. The release namespace and `kube-system` are excluded. `sideEffects: NoneOnDryRun`:
+an operator with kubescape/operator#733 (a release newer than v0.2.307, the chart's default tag
+when this was written) prepares each pod with the sandbox label `kubescape.io/sandbox: "true"`,
+except a pod on the host network. For the first such pod of a namespace it writes the trust
+bundle ConfigMap during admission, never in a dry run. An older operator prepares only the pods
+that a policy with an `http` section selects, and writes no bundle at admission; the setting is
+true for it too. The operator's ClusterRole already grants create on ConfigMaps and update on
+the bundle's name in every namespace.
 
 ## node-agent keys
 
