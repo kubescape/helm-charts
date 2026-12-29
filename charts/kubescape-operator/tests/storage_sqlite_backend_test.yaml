@@ -70,11 +70,47 @@ tests:
       - failedTemplate:
           errorPattern: "storage.containerProfileMigrationDryRun cannot be combined with storage.containerProfileSqliteBackend: the dry run is taken before the backend is turned on$"
 
-  - it: adds no startup probe by default
+  # Storage opens its database and runs the resource prefix migration before it
+  # serves /livez on every start, whatever the backend.
+  - it: adds a startup probe by default
     template: storage/deployment.yaml
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].startupProbe
+          value:
+            httpGet:
+              path: /livez
+              port: 8443
+              scheme: HTTPS
+            periodSeconds: 10
+            failureThreshold: 60
+
+  # Values retained from a chart older than the probe settings do not have the map.
+  - it: adds the default startup probe when the values have no probe settings
+    template: storage/deployment.yaml
+    set:
+      storage.containerProfileMigrationStartupProbe: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.periodSeconds
+          value: 10
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 60
+
+  - it: keeps an override when the other startup probe field is missing
+    template: storage/deployment.yaml
+    set:
+      storage.containerProfileMigrationStartupProbe:
+        periodSeconds: null
+        failureThreshold: 240
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.periodSeconds
+          value: 10
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 240
 
   - it: adds a startup probe for the migration dry run
     template: storage/deployment.yaml
