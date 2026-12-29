@@ -505,10 +505,12 @@ the bundle's name in every namespace.
 
 ### Kubernetes API calls from sandboxed pods
 
-With an operator that prepares pods by the sandbox label (v0.2.342 and later), every sandboxed pod
-is bound to the gateway, also with no `http` rule and in audit mode. A bound pod that calls the
-Kubernetes API with its service-account CA (kubectl, client-go, operators) gets an x509 error,
-because the gateway's certificate does not chain to that CA. Give such pods the bypass:
+The operator (v0.2.342 and later) prepares pods by the sandbox label. node-agent then binds every
+prepared pod that an active (not `off`) policy selects to the gateway, also when the policy has no
+`http` rule and in audit mode; a labeled pod with no policy still goes direct. Binding without an
+`http` rule needs node-agent v0.3.569 and sandbox-gateway v0.2.0 too, not only the operator.
+A bound pod that calls the Kubernetes API with its service-account CA (kubectl, client-go,
+operators) gets an x509 error, because the gateway's certificate does not chain to that CA. Give such pods the bypass:
 
 ```yaml
 sandbox.kubescape.io/gateway-bypass: "kubernetes-api"
