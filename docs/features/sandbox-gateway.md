@@ -503,6 +503,21 @@ that a policy with an `http` section selects, and writes no bundle at admission;
 true for it too. The operator's ClusterRole already grants create on ConfigMaps and update on
 the bundle's name in every namespace.
 
+### Kubernetes API calls from sandboxed pods
+
+With an operator that prepares pods by the sandbox label (v0.2.342 and later), every sandboxed pod
+is bound to the gateway, also with no `http` rule and in audit mode. A bound pod that calls the
+Kubernetes API with its service-account CA (kubectl, client-go, operators) gets an x509 error,
+because the gateway's certificate does not chain to that CA. Give such pods the bypass:
+
+```yaml
+sandbox.kubescape.io/gateway-bypass: "kubernetes-api"
+```
+
+Put it on the pod template, for future pods, and on running pods (`kubectl annotate pod`), where
+node-agent applies it live. A short error is still possible at bind time, because the pod is bound
+before its bypass entries are written.
+
 ## node-agent keys
 
 With `nodeAgent.sandboxPolicy.enabled` too, node-agent's config gets
