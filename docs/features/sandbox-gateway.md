@@ -10,7 +10,7 @@ It needs:
 - `capabilities.operator: enable`: the operator serves the trust webhook and signs each node
   controller's intermediate CA;
 - an operator image with the gateway issuer and trust webhook: `operator.image.tag` newer than
-  v0.2.279, as the chart default v0.2.307 is. A release tag up to v0.2.279 fails rendering;
+  v0.2.279, as the chart default v0.2.342 is. A release tag up to v0.2.279 fails rendering;
   a non-release tag (a dev build) is accepted;
 - `capabilities.admissionController: enable` with `certificates.strategy: template`:
   the operator's admission server serves the trust webhook with its certificate, and the
@@ -495,8 +495,7 @@ it before `istio-sidecar-injector*` and `linkerd-proxy-injector-webhook-config`,
 annotations it sets; `reinvocationPolicy: IfNeeded` covers an injector that runs first anyway.
 `failurePolicy: Ignore`: a pod the webhook did not prepare is left unbound by node-agent and
 goes direct. The release namespace and `kube-system` are excluded. `sideEffects: NoneOnDryRun`:
-an operator with kubescape/operator#733 (a release newer than v0.2.307, the chart's default tag
-when this was written) prepares each pod with the sandbox label `kubescape.io/sandbox: "true"`,
+an operator with kubescape/operator#733 (v0.2.342, the chart's default tag, or later) prepares each pod with the sandbox label `kubescape.io/sandbox: "true"`,
 except a pod on the host network. For the first such pod of a namespace it writes the trust
 bundle ConfigMap during admission, never in a dry run. An older operator prepares only the pods
 that a policy with an `http` section selects, and writes no bundle at admission; the setting is

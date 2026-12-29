@@ -1,6 +1,6 @@
 # Kubescape Operator
 
-![Version: 1.43.0](https://img.shields.io/badge/Version-1.43.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 1.43.0](https://img.shields.io/badge/AppVersion-1.43.0-informational?style=flat-square)
+![Version: 1.44.0](https://img.shields.io/badge/Version-1.44.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 1.44.0](https://img.shields.io/badge/AppVersion-1.44.0-informational?style=flat-square)
 
 [Kubescape operator documentation](https://kubescape.io/docs/install-operator/)
 
@@ -133,7 +133,7 @@ The call goes through kube-apiserver with the agent's own token, and storage che
 - `kubescape-mcp-reader`: call the endpoint, read vulnerability manifests, configuration scans and their summaries
 - `kubescape-mcp-runtime-reader`: read container profiles, the network policies generated from them, and SBOMs (what containers run and connect to, and every package in an image)
 
-The tools depend on the storage version. The chart's default (v0.0.451) serves the vulnerability tools (`list_vulnerability_manifests`, `list_vulnerabilities_in_manifest` and `list_vulnerability_matches_for_cve`), the SBOM tools (`list_sboms` and `list_sbom_packages`), the configuration-scan tools (`list_configuration_security_scan_manifests`, `get_configuration_security_scan_manifest`, `list_configuration_security_scan_summaries` and `failing_resources_by_control`), the container-profile tools (`list_container_profiles` and `get_container_profile`) and the generated network policy tools (`list_generated_network_policies` and `get_generated_network_policy`). Storage v0.0.382 served only the vulnerability and SBOM tools. The two roles cover all of them, so the RoleBindings stay the same across storage versions.
+The tools depend on the storage version. The chart's default (v0.0.470) serves the vulnerability tools (`list_vulnerability_manifests`, `list_vulnerabilities_in_manifest` and `list_vulnerability_matches_for_cve`), the SBOM tools (`list_sboms` and `list_sbom_packages`), the configuration-scan tools (`list_configuration_security_scan_manifests`, `get_configuration_security_scan_manifest`, `list_configuration_security_scan_summaries` and `failing_resources_by_control`), the container-profile tools (`list_container_profiles` and `get_container_profile`) and the generated network policy tools (`list_generated_network_policies` and `get_generated_network_policy`). Storage v0.0.382 served only the vulnerability and SBOM tools. The two roles cover all of them, so the RoleBindings stay the same across storage versions.
 
 Image-level vulnerability manifests and SBOMs are stored in the Kubescape namespace, workload scans in the workload's namespace. For an agent with the ServiceAccount `kagent/agent`:
 
@@ -361,7 +361,7 @@ Retention depends on Helm honoring `keep` in the stored release manifest; verify
 upgrade/uninstall behavior with the Helm version used for your deployment. Local
 template tests are not a live retention or reinstall proof.
 
-> **Operator `v0.2.240` and later (the default `operator.image.tag` is `v0.2.307`):**
+> **Operator `v0.2.240` and later (the default `operator.image.tag` is `v0.2.342`):**
 > - The admission controller reads the `includeClusterObjects: "false"` opt-out from the
 >   `RuntimeRuleAlertBinding`, not from the admitted object (kubescape/operator#494). A cluster-scoped
 >   object that carried the label to skip its rules is evaluated again after the upgrade. To keep
@@ -706,11 +706,11 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | sandboxGateway.netnsUpstream.keepConnector | bool | `false` | Keep node-agent's connector (and its netns keys) with `enabled: false`, so the gateway pods can roll off the netns shim first. Turning it off takes two upgrades: step one sets `enabled: false` and `keepConnector: true`; step two, once every gateway pod has rolled, sets `keepConnector: false`. See docs/features/sandbox-gateway.md. |
 | sandboxGateway.envoy.image | object | `envoyproxy/envoy:v1.40.2` | Envoy image (1.40 or later; uid and gid 101, with `sh`). Also runs the `dirs` init container. |
 | sandboxGateway.envoy.resources | object | requests `50m`/`128Mi`, limit `512Mi` | Envoy's resources. The memory limit is required: Envoy's heap limit is set to 80% of it at start. |
-| sandboxGateway.nodeController.image | object | `quay.io/kubescape/sandbox-gateway-node-controller:v0.1.0` | Node controller image; the tag is required. |
-| sandboxGateway.processor.image | object | `quay.io/kubescape/sandbox-gateway-processor:v0.1.0` | Processor image; the tag is required. The processor runs as 65532 with `BPF` in its bounding set only (for the runtime's seccomp profile) and mounts only node-agent's redirect pin directory; node-agent (`sandboxPolicyGatewayProcessorGID: 65532`) lets that group read `conns` and `bindings`. |
+| sandboxGateway.nodeController.image | object | `quay.io/kubescape/sandbox-gateway-node-controller:v0.2.0` | Node controller image; the tag is required. |
+| sandboxGateway.processor.image | object | `quay.io/kubescape/sandbox-gateway-processor:v0.2.0` | Processor image; the tag is required. The processor runs as 65532 with `BPF` in its bounding set only (for the runtime's seccomp profile) and mounts only node-agent's redirect pin directory; node-agent (`sandboxPolicyGatewayProcessorGID: 65532`) lets that group read `conns` and `bindings`. |
 | sandboxGateway.processor.knowsListener | bool | unset | Whether this processor takes `--listener-port` and, with the handoff, `--ports-file` (its listener port, part of node-agent's 20-byte `conns` key). Unset: a release newer than v0.1.0 from the default repository; any other tag is off. `true` to opt in a mirror or dev build. Needed before the node-agent release that adds the listener to the key (see the docs, "The listener port in the conns key"). |
 | sandboxGateway.processor.env | list | `[]` | Extra processor env, after the `OTEL_EVENTS_*` entries copied from `nodeAgent.env`; an entry here wins by name. When the result sets `OTEL_EVENTS_EXPORTER_ENDPOINT`, the processor also mounts the cloud secret at `/etc/credentials` (the ARMO processor's uploads). |
-| sandboxGateway.drainHelper.image | object | `quay.io/kubescape/sandbox-gateway-drainctl:v0.1.0` | Image of `drainctl`, copied into the pod for readiness, the handoff ports and the preStop drain; the tag is required. The tag before `@` is the version the chart checks. |
+| sandboxGateway.drainHelper.image | object | `quay.io/kubescape/sandbox-gateway-drainctl:v0.2.0` | Image of `drainctl`, copied into the pod for readiness, the handoff ports and the preStop drain; the tag is required. The tag before `@` is the version the chart checks. |
 | sandboxGateway.drainHelper.checksRedirect | bool | unset | Whether this drainctl takes `-active` and `-listener-port` for the shared-port readiness check that turning the handoff off needs. Unset: a release newer than v0.1.0 from the default repository (a `-suffix` or digest dropped); any other tag is off. `true` to opt in a mirror or dev build. |
 | sandboxGateway.trustWebhook.handoffPort | int | `0` | The handoff listener the trust webhook excludes from mesh sidecars. Set it to `handoffPort` one upgrade before turning the handoff on (and recreate meshed sandboxed pods); clear it one upgrade after turning it off. With the handoff on it must equal `handoffPort`. |
 | sandboxGateway.initContainers.resources | object | requests `10m`/`16Mi`, limit `64Mi` | Resources of the `dirs` and `drain-helper` init containers. |
@@ -738,7 +738,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | operator.admissionWebhooks.clientAuth.enabled | bool | `false` | Opt-in mutual TLS for the admission webhook. Requires an operator image that reads `ADMISSION_CLIENT_CA_FILE` (not yet in any release; see kubescape/operator#522) and `operatorSupportsClientCA: true`. See docs/features/admission-webhook-mtls.md |
 | operator.admissionWebhooks.clientAuth.secretName | string | `""` | Secret holding the trusted client-CA bundle; required when `clientAuth.enabled` |
 | operator.admissionWebhooks.clientAuth.caKey | string | `"ca.crt"` | Key within `clientAuth.secretName` that holds the CA bundle |
-| operator.admissionWebhooks.clientAuth.operatorSupportsClientCA | bool | `false` | Explicit attestation (asserted by you, not verified by Helm) that `operator.image.tag` enforces client-cert verification. Enabling mTLS requires BOTH this `true` AND an `operator.image.tag` that is not a released version known to lack the feature: every release up to and including `v0.2.307` is rejected even when this is `true`, including digest-pinned tags such as `v0.2.224@sha256:<digest>` (use a custom/dev build from kubescape/operator#522, or a newer release; a malformed digest is rejected) |
+| operator.admissionWebhooks.clientAuth.operatorSupportsClientCA | bool | `false` | Explicit attestation (asserted by you, not verified by Helm) that `operator.image.tag` enforces client-cert verification. Enabling mTLS requires BOTH this `true` AND an `operator.image.tag` that is not a released version known to lack the feature: every release up to and including `v0.2.342` is rejected even when this is `true`, including digest-pinned tags such as `v0.2.224@sha256:<digest>` (use a custom/dev build from kubescape/operator#522, or a newer release; a malformed digest is rejected) |
 | customScheduling.affinity | yaml |  | Use the `affinity` sub-section to define affinity rules that will apply to all of the workloads managed by the kubescape-operator |
 | customScheduling.nodeSelector | yaml | | Configure `nodeSelector` rules under the nodeSelector sub-section that will apply to all of the workloads managed by the kubescape-operator |
 | customScheduling.tolerations | yaml | | Define `tolerations` in the tolerations sub-section that will apply to all of the workloads managed by the kubescape-operator |
@@ -1306,7 +1306,7 @@ empty request list does not clear the installation list. Controls are omitted
 before evaluation and compliance scoring, using the CLI's `--exclude-controls`
 behavior. Exclusions narrow the assessment scope; they do not make checks pass.
 The default empty list changes nothing. Non-list, non-string, and blank values
-are rejected. The chart defaults select operator `v0.2.307` and Kubescape scanner
+are rejected. The chart defaults select operator `v0.2.342` and Kubescape scanner
 `v4.0.23`, which include support for this setting. Keep a compatible pair if
 overriding the image versions.
 
