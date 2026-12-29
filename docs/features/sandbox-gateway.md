@@ -24,9 +24,10 @@ It needs:
   node-agent sets (see "Upgrades that drain"), needs 5.14; on an older kernel node-agent reports
   it and upgrades reset queued connections;
 - tags for the node controller, processor and drain helper images
-  (`sandboxGateway.*.image.tag`); the chart defaults to sandbox-gateway v0.1.0. The handoff
+  (`sandboxGateway.*.image.tag`); the chart defaults to sandbox-gateway v0.2.0. The handoff
   (`sandboxGateway.handoffPort`, off by default) needs node controller and drain helper images
-  newer than v0.1.0, a node-agent newer than v0.3.487 and an operator newer than v0.2.307;
+  newer than v0.1.0, a node-agent newer than v0.3.487 and an operator newer than v0.2.307; the
+  chart defaults (v0.2.0, node-agent v0.3.569, operator v0.2.342) meet this;
 - a memory limit on the Envoy container (`sandboxGateway.envoy.resources.limits.memory`);
 - for the redirect itself, `nodeAgent.sandboxPolicy.enabled` and a node-agent release that
   reads the `sandboxPolicyGateway*` keys, including `sandboxPolicyGatewayProcessorGID` (an older
