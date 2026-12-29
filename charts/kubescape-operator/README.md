@@ -788,6 +788,7 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | operator.podLabels| object | `{}` | Optional labels to add to the pods |
 | operator.podAnnotations| object | `{}` | optional map of annotations to be applied to the Pods |
 | operator.image.repository | string | `"quay.io/kubescape/operator"` | [source code](https://github.com/kubescape/operator) |
+| operator.containerProfileRescanInterval | string | `"1h"` | Minimum time between relevancy scans of the same ContainerProfile while its status and completion are unchanged; `"0"` scans on every profile update. Needs an operator image that reads `containerProfileRescanInterval`; older images ignore it |
 | operator.nodeSelector | object | `{}` | [Node selector](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) |
 | operator.volumes | object | `[]` | Additional volumes for the web socket |
 | operator.volumeMounts | object | `[]` | Additional volumeMounts for the web socket |
