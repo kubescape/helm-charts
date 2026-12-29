@@ -183,9 +183,6 @@ matchingCriteria:
       name: boot
     - name: data
     - name: profiles
-    - hostPath:
-        path: /
-      name: host-filesystem
     - name: sbom-comm
     - name: sbom-scanner-tmp
     - name: cloud-secret
