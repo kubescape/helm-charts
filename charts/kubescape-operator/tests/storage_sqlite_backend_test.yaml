@@ -85,6 +85,33 @@ tests:
             periodSeconds: 10
             failureThreshold: 60
 
+  # Values retained from a chart older than the probe settings do not have the map.
+  - it: adds the default startup probe when the values have no probe settings
+    template: storage/deployment.yaml
+    set:
+      storage.containerProfileMigrationStartupProbe: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.periodSeconds
+          value: 10
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 60
+
+  - it: keeps an override when the other startup probe field is missing
+    template: storage/deployment.yaml
+    set:
+      storage.containerProfileMigrationStartupProbe:
+        periodSeconds: null
+        failureThreshold: 240
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.periodSeconds
+          value: 10
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 240
+
   - it: adds a startup probe for the migration dry run
     template: storage/deployment.yaml
     set:

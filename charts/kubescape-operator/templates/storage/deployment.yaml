@@ -148,13 +148,14 @@ spec:
             path: /readyz
             port: {{ .Values.storage.serverPort }}
             scheme: HTTPS
+        {{- $startupProbe := .Values.storage.containerProfileMigrationStartupProbe | default dict }}
         startupProbe:
           httpGet:
             path: /livez
             port: {{ .Values.storage.serverPort }}
             scheme: HTTPS
-          periodSeconds: {{ .Values.storage.containerProfileMigrationStartupProbe.periodSeconds }}
-          failureThreshold: {{ .Values.storage.containerProfileMigrationStartupProbe.failureThreshold }}
+          periodSeconds: {{ $startupProbe.periodSeconds | default 10 }}
+          failureThreshold: {{ $startupProbe.failureThreshold | default 60 }}
         env:
           {{- if .Values.storage.resources.limits.memory }}
           - name: GOMEMLIMIT
