@@ -129,6 +129,9 @@
 {{- if and $taint.enabled $agentVersion (semverCompare "<0.3.426" $agentVersion) }}
 {{- fail (printf "nodeAgent.sandboxPolicy.startGate.startupTaint needs node-agent v0.3.426 or later (an older node-agent never removes the taint, so the nodes would take no new pods), got %s" $agentTag) }}
 {{- end }}
+{{- if and $sandboxPolicy.execBindingSlots $agentVersion (semverCompare "<0.3.570" $agentVersion) }}
+{{- fail (printf "nodeAgent.sandboxPolicy.execBindingSlots needs node-agent v0.3.570 or later (an older node-agent ignores it and loads 32 slots), got %s" $agentTag) }}
+{{- end }}
 {{- $image := toString (default "" $sandboxPolicy.image) }}
 {{- if ne (trim $image) $image }}
 {{- fail "nodeAgent.sandboxPolicy.image must not have leading or trailing whitespace" }}
@@ -161,6 +164,12 @@
 {{- else if or (lt (float64 $maxOwners) 0.0) (ne (float64 $maxOwners) (float64 (int64 $maxOwners))) }}
 {{- fail "nodeAgent.sandboxPolicy.maxOwners must be a non-negative integer (0 keeps node-agent's default)" }}
 {{- end }}
+{{- $slots := default 0 $sandboxPolicy.execBindingSlots }}
+{{- if not (or (kindIs "int" $slots) (kindIs "int64" $slots) (kindIs "float64" $slots)) }}
+{{- fail "nodeAgent.sandboxPolicy.execBindingSlots must be an integer from 1 to 32 (0 keeps node-agent's default of 32)" }}
+{{- else if or (lt (float64 $slots) 0.0) (gt (float64 $slots) 32.0) (ne (float64 $slots) (float64 (int64 $slots))) }}
+{{- fail "nodeAgent.sandboxPolicy.execBindingSlots must be an integer from 1 to 32 (0 keeps node-agent's default of 32)" }}
+{{- end }}
 {{- range $name := list "maxPathsPerContainerHour" "maxFilesPerDirectory" "maxContainersPerHour" }}
 {{- $v := get $fileWrites $name }}
 {{- if not (or (kindIs "invalid" $v) (kindIs "int" $v) (kindIs "int64" $v) (kindIs "float64" $v)) }}
@@ -169,7 +178,7 @@
 {{- fail (printf "nodeAgent.sandboxPolicy.fileWriteActivity.%s must be a positive integer" $name) }}
 {{- end }}
 {{- end }}
-{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" "sandboxPolicyFileWriteActivity" }}
+{{- range $key := list "sandboxPolicyEnabled" "sandboxPolicyImage" "sandboxPolicyPrivilegeImage" "sandboxPolicyNetworkImage" "sandboxPolicyFileImage" "sandboxPolicyRuntimeHelperExemption" "sandboxPolicyContainerdSocket" "sandboxPolicyControlRoot" "sandboxPolicyMaxOwners" "sandboxPolicyExecBindingSlots" "sandboxPolicyFileWriteActivity" }}
 {{- if hasKey (default dict $.Values.nodeAgent.config.extra) $key }}
 {{- fail (printf "configure %s through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.%s" $key $key) }}
 {{- end }}
@@ -240,6 +249,9 @@ data:
         {{- end }}
         {{- if $sandboxPolicy.maxOwners }}
         "sandboxPolicyMaxOwners": {{ $sandboxPolicy.maxOwners | int64 }},
+        {{- end }}
+        {{- if $sandboxPolicy.execBindingSlots }}
+        "sandboxPolicyExecBindingSlots": {{ $sandboxPolicy.execBindingSlots | int64 }},
         {{- end }}
         {{- if include "sandboxGateway.enabled" . }}
         {{- $gw := .Values.sandboxGateway }}
