@@ -1,0 +1,91 @@
+suite: Sandbox node status cleanup RBAC
+templates:
+  - node-agent/clusterrole.yaml
+  - node-agent/sandbox-nodestatus-gc-role.yaml
+  - node-agent/sandbox-nodestatus-gc-rolebinding.yaml
+tests:
+  - it: grants list and delete on node reports with sandbox policy enabled
+    template: node-agent/clusterrole.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["kubescape.io"]
+            resources: ["sandboxpolicynodestatuses"]
+            verbs: ["list", "delete"]
+  - it: does not grant list and delete with only sandbox seccomp
+    template: node-agent/clusterrole.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      capabilities.sandboxSeccomp: enable
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["kubescape.io"]
+            resources: ["sandboxpolicynodestatuses"]
+            verbs: ["list", "delete"]
+  - it: limits election to the named Lease except creation
+    template: node-agent/sandbox-nodestatus-gc-role.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: kubescape
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["coordination.k8s.io"]
+              resources: ["leases"]
+              resourceNames: ["kubescape-sandbox-nodestatus-gc"]
+              verbs: ["get", "update"]
+            - apiGroups: ["coordination.k8s.io"]
+              resources: ["leases"]
+              verbs: ["create"]
+  - it: binds the node-agent service account to the Role
+    template: node-agent/sandbox-nodestatus-gc-rolebinding.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+      ksNamespace: security
+      nodeAgent.name: custom-agent
+      nodeAgent.sandboxPolicy.enabled: true
+    asserts:
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: custom-agent-sandbox-nodestatus-gc
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: custom-agent
+              namespace: security
+  - it: omits the Role with sandbox policy disabled
+    template: node-agent/sandbox-nodestatus-gc-role.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: omits the RoleBinding with sandbox policy disabled
+    template: node-agent/sandbox-nodestatus-gc-rolebinding.yaml
+    set:
+      unittest: true
+      clusterName: kind-kind
+    asserts:
+      - hasDocuments:
+          count: 0
