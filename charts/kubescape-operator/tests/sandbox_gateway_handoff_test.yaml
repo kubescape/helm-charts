@@ -15,7 +15,8 @@ set:
   nodeAgent.sandboxPolicy.enabled: true
   nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
 tests:
-# The chart's own image defaults are releases without the handoff, so it is off and the old shared-port upgrade runs.
+# The handoff is off by default (handoffPort 0), so the shared-port upgrade runs. The default drainctl (newer than
+# v0.1.0) takes -active and -listener-port for its readiness check.
 - it: renders the shared-port upgrade by default
   template: sandbox-gateway/daemonset.yaml
   asserts:
@@ -26,7 +27,7 @@ tests:
       content: --ports-file=/run/kubescape-sandbox/ports.json
   - equal:
       path: spec.template.spec.containers[?(@.name == "processor")].readinessProbe.exec.command
-      value: [/sandbox-gateway-bin/drainctl, ready]
+      value: [/sandbox-gateway-bin/drainctl, ready, -active=/run/kubescape-sandbox-handoff/active-port, -listener-port=18443]
 - it: writes no handoff keys for node-agent by default
   template: node-agent/configmap.yaml
   asserts:
@@ -48,6 +49,7 @@ tests:
     sandboxGateway.nodeController.image.tag: v0.2.1
     sandboxGateway.drainHelper.image.tag: v0.2.1
     operator.image.tag: v0.2.308
+    nodeAgent.image.tag: v0.3.487
   asserts:
   - failedTemplate:
       errorPattern: nodeAgent.image.tag newer than v0.3.487
@@ -221,6 +223,8 @@ tests:
 # The processor's listener port, part of node-agent's 20-byte conns key.
 - it: gives a v0.1.0 processor no listener flags
   template: sandbox-gateway/daemonset.yaml
+  set:
+    sandboxGateway.processor.image.tag: v0.1.0
   asserts:
   - notContains:
       path: spec.template.spec.containers[?(@.name == "processor")].args
