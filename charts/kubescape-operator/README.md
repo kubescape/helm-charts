@@ -163,13 +163,17 @@ chart: the hub gives you a `helm upgrade --install` command that sets `server`,
 - `capabilities.syncVulnerabilities=enable`: the synchronizer also sends the
   vulnerability manifests, their summaries and the VEX documents.
 - `capabilities.syncConfigurationScanSummaries=enable`: it also sends the
-  configuration-scan summaries of the workloads.
+  configuration-scan summaries of the workloads. The Kubescape scanner stores them
+  only with [kubescape/kubescape#7851](https://github.com/kubescape/kubescape/pull/7851):
+  use a `kubescape.image.tag` that includes it.
 - `synchronizer.readOnlyRBAC=true`: the synchronizer may only `get`, `list` and `watch`,
   because the hub never writes to the cluster.
 
 `synchronizer.includeKinds` and `synchronizer.excludeKinds` restrict the kinds the
 synchronizer sends. A bare `server` means HTTPS; a value with a scheme, such as
-`http://hub.example:8080`, is used as given.
+`http://hub.example:8080`, is used as given. With
+`global.networkPolicy.createEgressRules=true` the synchronizer may only reach TCP 443:
+a hub on another port needs its own egress NetworkPolicy.
 
 What the command changes in the cluster, and how to connect and remove a cluster:
 [What changes in a member cluster](https://github.com/kubescape/multi-cluster-hub/blob/main/docs/member-cluster.md)

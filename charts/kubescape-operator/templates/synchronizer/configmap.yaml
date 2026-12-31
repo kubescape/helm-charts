@@ -23,6 +23,10 @@ resource.group.
 {{- end }}
 {{- $_ := set $list "resources" $kept }}
 {{- end }}
+{{- if and (empty $config.inCluster.resources) (empty $config.httpEndpoint.resources) }}
+{{- /* With both lists empty, the synchronizer finds no adapter and exits at start. */}}
+{{- fail (printf "synchronizer.includeKinds and synchronizer.excludeKinds leave the synchronizer no kind to send (includeKinds: %v, excludeKinds: %v). Name kinds that the chart syncs: a kind that another value turns off, such as vulnerabilitymanifestsummaries without capabilities.syncVulnerabilities=enable, is not in the lists." $includeKinds $excludeKinds) }}
+{{- end }}
 {{- $_ := set $configMap.data "config.json" (toPrettyJson $config) }}
 {{ toYaml $configMap }}
 {{- else if $components.synchronizer.enabled }}

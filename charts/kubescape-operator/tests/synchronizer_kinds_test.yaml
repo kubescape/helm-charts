@@ -100,11 +100,31 @@ tests:
           path: data["config.json"]
           pattern: '"inCluster": \{\s*"excludeNamespaces": "[^"]*",\s*"resources": \[\s*\{\s*"group": "",\s*"resource": "pods",\s*"strategy": "patch",\s*"version": "v1"\s*\}\s*\]'
 
-  - it: cannot include a kind that the other values leave out
+  - it: fails when the filters leave no kind to send
     set:
       synchronizer:
         includeKinds: [vulnerabilitymanifestsummaries]
     asserts:
+      - failedTemplate:
+          errorPattern: 'leave the synchronizer no kind to send .*capabilities.syncVulnerabilities=enable'
+
+  - it: fails when every kind is excluded
+    set:
+      synchronizer:
+        excludeKinds: [nonexistent]
+        includeKinds: [nonexistent]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'leave the synchronizer no kind to send'
+
+  - it: renders when only one list is left empty
+    set:
+      synchronizer:
+        includeKinds: [nodeprofiles]
+    asserts:
       - matchRegex:
           path: data["config.json"]
           pattern: '"inCluster": \{\s*"excludeNamespaces": "[^"]*",\s*"resources": \[\]'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"httpEndpoint": \{\s*"resources": \[\s*\{\s*"group": "kubescape.io",\s*"resource": "nodeprofiles",'
