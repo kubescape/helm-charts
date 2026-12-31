@@ -1,0 +1,83 @@
+suite: API_URL from the server value
+capabilities:
+  apiVersions:
+    - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  account: acc
+  accessKey: key
+tests:
+  - it: reaches a bare host over https
+    template: synchronizer/deployment.yaml
+    set:
+      server: api.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: API_URL
+            value: https://api.example.com
+
+  - it: keeps the port of a bare host
+    template: synchronizer/deployment.yaml
+    set:
+      server: hub.example:8443
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: API_URL
+            value: https://hub.example:8443
+
+  - it: does not prefix a full https URL again
+    template: synchronizer/deployment.yaml
+    set:
+      server: https://hub.example
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: API_URL
+            value: https://hub.example
+
+  - it: drops a trailing slash
+    template: synchronizer/deployment.yaml
+    set:
+      server: http://hub.example:8080/
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: API_URL
+            value: http://hub.example:8080
+
+  - it: uses a full http URL as given in every component
+    set:
+      server: http://hub.example:8080
+    asserts:
+      - template: synchronizer/deployment.yaml
+        contains: &httpApiUrl
+          path: spec.template.spec.containers[0].env
+          content:
+            name: API_URL
+            value: http://hub.example:8080
+      - template: kubescape/deployment.yaml
+        contains: *httpApiUrl
+      - template: kubevuln/deployment.yaml
+        contains: *httpApiUrl
+      - template: node-agent/daemonset.yaml
+        contains: *httpApiUrl
+
+  - it: sets no API_URL without a server
+    asserts:
+      - template: kubescape/deployment.yaml
+        notContains: &noApiUrl
+          path: spec.template.spec.containers[0].env
+          content:
+            name: API_URL
+          any: true
+      - template: kubevuln/deployment.yaml
+        notContains: *noApiUrl
+      - template: node-agent/daemonset.yaml
+        notContains: *noApiUrl

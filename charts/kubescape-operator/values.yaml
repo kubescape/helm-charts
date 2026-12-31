@@ -111,6 +111,7 @@ imagePullSecret:
 
 # Host and credentials for third-party providers
 # Here you can find the list of providers -> https://kubescape.io/docs/providers/#compatible-providers
+# A bare host (e.g. api.example.com) is reached over HTTPS. A full URL (e.g. http://hub.example:8080) is used as given.
 server:
 
 # The chart will create a secret with the "account" and "accessKey", in case you have a pre-created secret, use "credentials.cloudSecret" instead
@@ -177,6 +178,13 @@ capabilities:
   sandboxPolicy: disable
   manageWorkloads: disable
   syncSBOM: disable
+  # Let the synchronizer send the vulnerability scan results to the backend: the
+  # vulnerability manifests, their summaries and the VEX documents. Adds copy sync
+  # entries and read-only synchronizer RBAC for them. For a backend that gets no
+  # results from kubevuln itself, such as the multi-cluster hub, set capabilities.syncVulnerabilities=enable.
+  # e.g. syncVulnerabilities: enable
+  # For a backend that needs configuration-scan summaries, set capabilities.syncConfigurationScanSummaries=enable.
+  # e.g. syncConfigurationScanSummaries: enable
   # The operator sends the SBOMs from nodeSbomGeneration to Dependency-Track,
   # without kubevuln or registry access. Configure it under sbomExport.
   sbomExport: disable
@@ -1849,6 +1857,18 @@ nodeAgent:
 # +++++++++++++++++++++++++++++ Synchronizer ++++++++++++++++++++++++++++++++++++++++++++++++
 
 synchronizer:
+  # Restrict the kinds the synchronizer sends to the backend. Both lists are empty by
+  # default: every kind of the synchronizer's config map is sent. includeKinds keeps
+  # only the named kinds and takes precedence; excludeKinds removes the named kinds.
+  # Name a kind by its resource, or by resource.group when two groups share the name:
+  #   includeKinds: [vulnerabilitymanifestsummaries]
+  #   excludeKinds: [configmaps, clusterroles, networkpolicies.projectcalico.org]
+  # A kind that node-agent posts through the synchronizer (such as nodeprofiles) is
+  # restricted too. The synchronizer's RBAC does not change.
+  includeKinds: []
+  excludeKinds: []
+  # Limit synchronizer RBAC to get, list, and watch for read-only backends such as the hub.
+  readOnlyRBAC: false
   # GOMEMLIMIT as a fraction of resources.limits.memory. 0.8 = 80%.
   # Lower values give the runtime more headroom. Raise toward 1.0 only
   # if GC is too aggressive; lower it if GC is not aggressive enough.

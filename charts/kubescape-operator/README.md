@@ -153,6 +153,28 @@ If a tool outside the chart calls a Kubescape pod directly, add your own Network
 `global.networkPolicy.enabled=false`. See [Network policies](https://github.com/kubescape/helm-charts/blob/main/docs/features/network-policies.md)
 for the exact rules and the opt-in egress rules.
 
+## Kubescape Multi-Cluster Hub
+
+The [Kubescape Multi-Cluster Hub](https://github.com/kubescape/multi-cluster-hub) shows
+the results of many clusters in one UI, API and `/metrics`. A cluster joins it with this
+chart: the hub gives you a `helm upgrade --install` command that sets `server`,
+`account` and `accessKey` to the hub's, and these values:
+
+- `capabilities.syncVulnerabilities=enable`: the synchronizer also sends the
+  vulnerability manifests, their summaries and the VEX documents.
+- `capabilities.syncConfigurationScanSummaries=enable`: it also sends the
+  configuration-scan summaries of the workloads.
+- `synchronizer.readOnlyRBAC=true`: the synchronizer may only `get`, `list` and `watch`,
+  because the hub never writes to the cluster.
+
+`synchronizer.includeKinds` and `synchronizer.excludeKinds` restrict the kinds the
+synchronizer sends. A bare `server` means HTTPS; a value with a scheme, such as
+`http://hub.example:8080`, is used as given.
+
+What the command changes in the cluster, and how to connect and remove a cluster:
+[What changes in a member cluster](https://github.com/kubescape/multi-cluster-hub/blob/main/docs/member-cluster.md)
+and [Connect a cluster](https://github.com/kubescape/multi-cluster-hub/blob/main/docs/connect.md).
+
 ## Upgrade
 
 `helm upgrade` updates everything in the chart **except** the CRDs under `crds/`. Helm installs those
@@ -679,6 +701,11 @@ However, we recommend that you give Kubescape no less than 500m CPU no matter th
 | capabilities.sandboxSeccomp | string | `"disable"` | Experimental. Enforce the syscall rules of SandboxPolicy `privilege` sections with seccomp. Profiles are injected through NRI (containerd >= 2.2 or CRI-O >= 1.34) and apply when a container starts. Requires the SandboxPolicy CRDs and a node-agent release that includes the seccomp layer; older images ignore it. |
 | capabilities.sandboxGateway | string | `"disable"` | Experimental. Deploys the sandbox gateway DaemonSet (Envoy, node controller and processor on the host network) with its service account and RBAC, the operator's trust webhook configuration and intermediate signing endpoint (port, RBAC, NetworkPolicy rule, `config.json` block), node-agent's gateway RBAC and NetworkPolicy rule, a read-only synchronizer copy entry and RBAC for `sandboxgatewaynodestatuses` (the backend delivers the `http` section only after it receives them), and, with `nodeAgent.sandboxPolicy.enabled`, the `sandboxPolicyGateway*` node-agent keys. Requires the SandboxPolicy CRDs, `capabilities.operator: enable` with an operator image newer than v0.2.279, Linux 5.19 or later on the gateway nodes where `kernel.unprivileged_bpf_disabled` is set (or a backport; 5.14 otherwise, for `net.ipv4.tcp_migrate_req`), `capabilities.admissionController: enable` with `certificates.strategy: template`, Kubernetes 1.30 or later, the three gateway image tags and an Envoy memory limit; rendering fails otherwise. See [docs/features/sandbox-gateway.md](../../docs/features/sandbox-gateway.md). |
 | capabilities.sandboxPolicy | string | `"disable"` | Experimental. Lets the backend deliver SandboxPolicy objects through the synchronizer: adds copy sync entries for `sandboxpolicies` and `sandboxpolicyclasses` and the matching synchronizer RBAC, and a read-only copy entry for `sandboxpolicynodestatuses` so node-agent's per-node reports reach the backend (node-agent writes them on change with a 5-minute heartbeat since kubescape/node-agent#1182). Upgrade node-agent to a release with kubescape/node-agent#1182 before you enable it: an older node-agent rewrites every report every 5 s, and the synchronizer copies each rewrite to the backend. Requires the SandboxPolicy CRDs. |
+| capabilities.syncVulnerabilities | string | `"disable"` | Send the vulnerability manifests, their summaries and the VEX documents to the backend, such as the [Kubescape Multi-Cluster Hub](#kubescape-multi-cluster-hub) |
+| capabilities.syncConfigurationScanSummaries | string | `"disable"` | Send the workloads' configuration-scan summaries to the backend |
+| synchronizer.includeKinds | list | `[]` | Send only these kinds, by resource or `resource.group`; wins over `excludeKinds` |
+| synchronizer.excludeKinds | list | `[]` | Do not send these kinds, by resource or `resource.group` |
+| synchronizer.readOnlyRBAC | bool | `false` | Limit the synchronizer's RBAC to `get`, `list` and `watch`, for a read-only backend |
 | sandboxGateway.name | string | `"sandbox-gateway"` | Name of the gateway DaemonSet, service account, cluster role and cluster role binding, and its pods' `app.kubernetes.io/component` label (node-agent's gateway pod selector). The operator signs intermediates only for this DaemonSet and service account. |
 | sandboxGateway.listenerPort | int | `18443` | Redirect listener port on the node address; also node-agent's `sandboxPolicyGatewayListenPort` and the trust webhook's `gatewayPort`. |
 | sandboxGateway.healthPort | int | `18444` | Health listener port node-agent probes (`sandboxPolicyGatewayHealthPort`); node-agent's NetworkPolicy allows it. |

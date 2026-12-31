@@ -31,11 +31,11 @@ rules:
 {{- if not $configurations.backendStorageEnabled }}
   - apiGroups: ["spdx.softwarecomposition.kubescape.io"]
     resources: ["containerprofiles"]
-    verbs: ["get", "watch", "list", "create", "update", "patch", "delete"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["get", "watch", "list", "create", "update", "patch", "delete"]{{ end }}
 {{- end }}
   - apiGroups: ["spdx.softwarecomposition.kubescape.io"]
     resources: ["knownservers"]
-    verbs: ["get", "watch", "list", "create", "update", "patch", "delete"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["get", "watch", "list", "create", "update", "patch", "delete"]{{ end }}
   - apiGroups: ["cilium.io"]
     resources: ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"]
     verbs: ["get", "list", "watch"]
@@ -56,11 +56,11 @@ rules:
     verbs: ["get", "watch", "list"]
   - apiGroups: ["kubescape.io"]
     resources: ["operatorcommands", "rules"]
-    verbs: ["get", "watch", "list", "create", "update", "patch", "delete"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["get", "watch", "list", "create", "update", "patch", "delete"]{{ end }}
 {{- if eq .Values.capabilities.sandboxPolicy "enable" }}
   - apiGroups: ["kubescape.io"]
     resources: ["sandboxpolicies", "sandboxpolicyclasses"]
-    verbs: ["get", "watch", "list", "create", "update", "patch", "delete"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["get", "watch", "list", "create", "update", "patch", "delete"]{{ end }}
   - apiGroups: ["kubescape.io"]
     resources: ["sandboxpolicynodestatuses"]
     verbs: ["get", "watch", "list"]
@@ -75,33 +75,43 @@ rules:
     resources: ["sbomsyfts", "sbomsyftfiltereds"]
     verbs: [ "get", "watch", "list"]
 {{- end }}
+{{- if eq .Values.capabilities.syncVulnerabilities "enable" }}
+  - apiGroups: ["spdx.softwarecomposition.kubescape.io"]
+    resources: ["vulnerabilitymanifests", "vulnerabilitymanifestsummaries", "openvulnerabilityexchangecontainers"]
+    verbs: ["get", "watch", "list"]
+{{- end }}
+{{- if eq .Values.capabilities.syncConfigurationScanSummaries "enable" }}
+  - apiGroups: ["spdx.softwarecomposition.kubescape.io"]
+    resources: ["workloadconfigurationscansummaries"]
+    verbs: ["get", "watch", "list"]
+{{- end }}
 {{- if eq .Values.capabilities.manageWorkloads "enable" }}
   {{- if eq .Values.capabilities.seccompProfileBackend "crd" }}
   - apiGroups: ["kubescape.io"]
     resources: ["seccompprofiles"]
-    verbs: ["get", "watch", "list", "create", "update", "patch"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["get", "watch", "list", "create", "update", "patch"]{{ end }}
   {{- else }}
   - apiGroups: ["spdx.softwarecomposition.kubescape.io"]
     resources: ["seccompprofiles"]
-    verbs: ["get", "watch", "list", "create", "update", "patch"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["get", "watch", "list", "create", "update", "patch"]{{ end }}
   {{- end }}
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
-    verbs: ["create", "update", "patch"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["create", "update", "patch"]{{ end }}
   - apiGroups: ["cilium.io"]
     resources: ["ciliumnetworkpolicies"]
-    verbs: ["create", "update", "patch"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["create", "update", "patch"]{{ end }}
   - apiGroups: ["projectcalico.org"]
     resources: ["networkpolicies"]
-    verbs: ["create", "update", "patch"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["create", "update", "patch"]{{ end }}
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
-    verbs: ["update", "patch"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["update", "patch"]{{ end }}
   - apiGroups: ["batch"]
     resources: ["jobs", "cronjobs"]
-    verbs: ["update", "patch"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["update", "patch"]{{ end }}
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["update", "patch"]
+    verbs: {{ if .Values.synchronizer.readOnlyRBAC }}["get", "list", "watch"]{{ else }}["update", "patch"]{{ end }}
 {{- end }}
 {{- end }}

@@ -1,7 +1,31 @@
 {{- $filters := fromYaml (include "namespaceFilters.config" .) }}
 {{- $components := fromYaml (include "components" .) }}
 {{- $configurations := fromYaml (include "configurations" .) }}
-{{- if $components.synchronizer.enabled }}
+{{- $includeKinds := .Values.synchronizer.includeKinds | default list }}
+{{- $excludeKinds := .Values.synchronizer.excludeKinds | default list }}
+{{- if and $components.synchronizer.enabled (or $includeKinds $excludeKinds) (not .kindsRestricted) }}
+{{- /*
+synchronizer.includeKinds or synchronizer.excludeKinds is set: render the config map of the
+branch below once more, and cut its two lists of kinds down. includeKinds keeps the named
+kinds and takes precedence; excludeKinds drops them. A kind is named by its resource, or by
+resource.group.
+*/}}
+{{- $configMap := include (print $.Template.BasePath "/synchronizer/configmap.yaml") (merge (dict "kindsRestricted" true) .) | fromYaml }}
+{{- $config := index $configMap.data "config.json" | fromJson }}
+{{- $named := ternary $includeKinds $excludeKinds (not (empty $includeKinds)) }}
+{{- range $list := list $config.inCluster $config.httpEndpoint }}
+{{- $kept := list }}
+{{- range $list.resources }}
+{{- $isNamed := or (has .resource $named) (has (printf "%s.%s" .resource .group) $named) }}
+{{- if eq $isNamed (not (empty $includeKinds)) }}
+{{- $kept = append $kept . }}
+{{- end }}
+{{- end }}
+{{- $_ := set $list "resources" $kept }}
+{{- end }}
+{{- $_ := set $configMap.data "config.json" (toPrettyJson $config) }}
+{{ toYaml $configMap }}
+{{- else if $components.synchronizer.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -20,9 +44,9 @@ data:
         "namespaceFilterConfigMapName": {{ $filters.name | quote }},
         "namespace": {{ .Values.ksNamespace | quote }},
         {{- else if ne .Values.includeNamespaces "" }}
-        "includeNamespaces": "{{ .Values.includeNamespaces }}",
+        "includeNamespaces": {{ .Values.includeNamespaces | toJson }},
         {{- else if ne .Values.excludeNamespaces "" }}
-        "excludeNamespaces": "{{ .Values.excludeNamespaces }}",
+        "excludeNamespaces": {{ .Values.excludeNamespaces | toJson }},
         {{- end }}
         "resources": [
           {
@@ -189,6 +213,34 @@ data:
             "group": "spdx.softwarecomposition.kubescape.io",
             "version": "v1beta1",
             "resource": "sbomsyftfiltereds",
+            "strategy": "copy"
+          },
+          {{- end }}
+          {{- if eq .Values.capabilities.syncVulnerabilities "enable" }}
+          {
+            "group": "spdx.softwarecomposition.kubescape.io",
+            "version": "v1beta1",
+            "resource": "vulnerabilitymanifests",
+            "strategy": "copy"
+          },
+          {
+            "group": "spdx.softwarecomposition.kubescape.io",
+            "version": "v1beta1",
+            "resource": "vulnerabilitymanifestsummaries",
+            "strategy": "copy"
+          },
+          {
+            "group": "spdx.softwarecomposition.kubescape.io",
+            "version": "v1beta1",
+            "resource": "openvulnerabilityexchangecontainers",
+            "strategy": "copy"
+          },
+          {{- end }}
+          {{- if eq .Values.capabilities.syncConfigurationScanSummaries "enable" }}
+          {
+            "group": "spdx.softwarecomposition.kubescape.io",
+            "version": "v1beta1",
+            "resource": "workloadconfigurationscansummaries",
             "strategy": "copy"
           },
           {{- end }}

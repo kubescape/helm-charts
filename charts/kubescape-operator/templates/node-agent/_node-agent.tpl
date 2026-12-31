@@ -144,7 +144,7 @@ When no CPU limit is set, kubelet substitutes the node's allocatable CPU here.
 {{- include "fenceRetirement.agentEnv" . }}
 {{- if .Values.server }}
 - name: API_URL
-  value: "https://{{ .Values.server }}"
+  value: {{ include "kubescape-operator.apiUrl" . | quote }}
 {{- end }}
 {{- with include "kubescape-operator.extraCaCertDirEnv" (dict "Values" .Values "extraCaData" .extraCaData "env" .Values.nodeAgent.env) }}
 {{ . }}

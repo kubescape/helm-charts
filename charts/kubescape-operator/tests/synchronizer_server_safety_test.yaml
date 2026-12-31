@@ -1,0 +1,44 @@
+suite: synchronizer server warning and namespace escaping
+capabilities:
+  apiVersions:
+    - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  server: fixture.invalid
+  account: synthetic-account
+  accessKey: synthetic-access-key
+tests:
+  - it: warns when the server is plain http
+    template: NOTES.txt
+    set:
+      server: http://hub.fixture.invalid:8080
+    asserts:
+      - matchRegexRaw:
+          pattern: "WARNING: server is http://hub.fixture.invalid:8080\\. The synchronizer sends the access key"
+
+  - it: does not warn for a bare host or https
+    template: NOTES.txt
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "WARNING: server is"
+
+  - it: escapes includeNamespaces in the synchronizer config
+    template: synchronizer/configmap.yaml
+    set:
+      namespaceFilters.enabled: false
+      includeNamespaces: 'a",b'
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"includeNamespaces": "a\\",b",'
+
+  - it: escapes excludeNamespaces in the synchronizer config
+    template: synchronizer/configmap.yaml
+    set:
+      namespaceFilters.enabled: false
+      excludeNamespaces: 'a\b'
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"excludeNamespaces": "a\\\\b",'
