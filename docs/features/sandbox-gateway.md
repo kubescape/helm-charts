@@ -10,7 +10,7 @@ It needs:
 - `capabilities.operator: enable`: the operator serves the trust webhook and signs each node
   controller's intermediate CA;
 - an operator image with the gateway issuer and trust webhook: `operator.image.tag` newer than
-  v0.2.279, as the chart default v0.2.307 is. A release tag up to v0.2.279 fails rendering;
+  v0.2.279, as the chart default v0.2.342 is. A release tag up to v0.2.279 fails rendering;
   a non-release tag (a dev build) is accepted;
 - `capabilities.admissionController: enable` with `certificates.strategy: template`:
   the operator's admission server serves the trust webhook with its certificate, and the
@@ -24,9 +24,10 @@ It needs:
   node-agent sets (see "Upgrades that drain"), needs 5.14; on an older kernel node-agent reports
   it and upgrades reset queued connections;
 - tags for the node controller, processor and drain helper images
-  (`sandboxGateway.*.image.tag`); the chart defaults to sandbox-gateway v0.1.0. The handoff
+  (`sandboxGateway.*.image.tag`); the chart defaults to sandbox-gateway v0.2.0. The handoff
   (`sandboxGateway.handoffPort`, off by default) needs node controller and drain helper images
-  newer than v0.1.0, a node-agent newer than v0.3.487 and an operator newer than v0.2.307;
+  newer than v0.1.0, a node-agent newer than v0.3.487 and an operator newer than v0.2.307; the
+  chart defaults (v0.2.0, node-agent v0.3.569, operator v0.2.342) meet this;
 - a memory limit on the Envoy container (`sandboxGateway.envoy.resources.limits.memory`);
 - for the redirect itself, `nodeAgent.sandboxPolicy.enabled` and a node-agent release that
   reads the `sandboxPolicyGateway*` keys, including `sandboxPolicyGatewayProcessorGID` (an older
@@ -494,7 +495,30 @@ webhook. The API server calls mutating configurations in name order, and the `0-
 it before `istio-sidecar-injector*` and `linkerd-proxy-injector-webhook-config`, which read the
 annotations it sets; `reinvocationPolicy: IfNeeded` covers an injector that runs first anyway.
 `failurePolicy: Ignore`: a pod the webhook did not prepare is left unbound by node-agent and
-goes direct. The release namespace and `kube-system` are excluded.
+goes direct. The release namespace and `kube-system` are excluded. `sideEffects: NoneOnDryRun`:
+an operator with kubescape/operator#733 (v0.2.342, the chart's default tag, or later) prepares each pod with the sandbox label `kubescape.io/sandbox: "true"`,
+except a pod on the host network. For the first such pod of a namespace it writes the trust
+bundle ConfigMap during admission, never in a dry run. An older operator prepares only the pods
+that a policy with an `http` section selects, and writes no bundle at admission; the setting is
+true for it too. The operator's ClusterRole already grants create on ConfigMaps and update on
+the bundle's name in every namespace.
+
+### Kubernetes API calls from sandboxed pods
+
+The operator (v0.2.342 and later) prepares pods by the sandbox label. node-agent then binds every
+prepared pod that an active (not `off`) policy selects to the gateway, also when the policy has no
+`http` rule and in audit mode; a labeled pod with no policy still goes direct. Binding without an
+`http` rule needs node-agent v0.3.569 and sandbox-gateway v0.2.0 too, not only the operator.
+A bound pod that calls the Kubernetes API with its service-account CA (kubectl, client-go,
+operators) gets an x509 error, because the gateway's certificate does not chain to that CA. Give such pods the bypass:
+
+```yaml
+sandbox.kubescape.io/gateway-bypass: "kubernetes-api"
+```
+
+Put it on the pod template, for future pods, and on running pods (`kubectl annotate pod`), where
+node-agent applies it live. A short error is still possible at bind time, because the pod is bound
+before its bypass entries are written.
 
 ## node-agent keys
 

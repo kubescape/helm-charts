@@ -53,6 +53,9 @@ tests:
           pattern: sandboxPolicyMaxOwners
       - notMatchRegex:
           path: data["config.json"]
+          pattern: sandboxPolicyExecBindingSlots
+      - notMatchRegex:
+          path: data["config.json"]
           pattern: sandboxPolicySharedImages|sandboxPolicyEngine
 
   - it: turns a section off with an empty image and sets the runtime helper exemption
@@ -362,6 +365,136 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: 'nodeAgent.sandboxPolicy.containerdSocket must be an absolute path other than "/", got ""'
+
+  - it: writes sandboxPolicyExecBindingSlots when set
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.3.570
+      nodeAgent.sandboxPolicy.execBindingSlots: 8
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyExecBindingSlots": 8,'
+
+  - it: writes sandboxPolicyExecBindingSlots for a private build of any version
+    template: node-agent/configmap.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.0.676
+      nodeAgent.sandboxPolicy.privateBuild: true
+      nodeAgent.sandboxPolicy.execBindingSlots: 32
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"sandboxPolicyExecBindingSlots": 32,'
+
+  - it: refuses execBindingSlots with a node-agent release before v0.3.570
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.3.569
+      nodeAgent.sandboxPolicy.execBindingSlots: 8
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.execBindingSlots needs node-agent v0.3.570 or later (an older node-agent ignores it and loads 32 slots), got v0.3.569"
+
+  - it: refuses a above 32 execBindingSlots
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.3.570
+      nodeAgent.sandboxPolicy.execBindingSlots: 33
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.execBindingSlots must be an integer from 1 to 32 (0 keeps node-agent's default of 32)"
+
+  - it: refuses a negative execBindingSlots
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.3.570
+      nodeAgent.sandboxPolicy.execBindingSlots: -1
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.execBindingSlots must be an integer from 1 to 32 (0 keeps node-agent's default of 32)"
+
+  - it: refuses a fractional execBindingSlots
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.3.570
+      nodeAgent.sandboxPolicy.execBindingSlots: 4.5
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.execBindingSlots must be an integer from 1 to 32 (0 keeps node-agent's default of 32)"
+
+  - it: refuses a string execBindingSlots
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.3.570
+      nodeAgent.sandboxPolicy.execBindingSlots: "8"
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.execBindingSlots must be an integer from 1 to 32 (0 keeps node-agent's default of 32)"
+
+  - it: refuses false as execBindingSlots
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.3.570
+      nodeAgent.sandboxPolicy.execBindingSlots: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.execBindingSlots must be an integer from 1 to 32 (0 keeps node-agent's default of 32)"
+
+  - it: refuses an empty string as execBindingSlots
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.image.tag: v0.3.570
+      nodeAgent.sandboxPolicy.execBindingSlots: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "nodeAgent.sandboxPolicy.execBindingSlots must be an integer from 1 to 32 (0 keeps node-agent's default of 32)"
+
+  - it: refuses sandboxPolicyExecBindingSlots in config.extra
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.sandboxPolicy.enabled: true
+      nodeAgent.sandboxPolicy.image: ghcr.io/example/enforce-exec-owner:v1
+      nodeAgent.config.extra.sandboxPolicyExecBindingSlots: 8
+    asserts:
+      - failedTemplate:
+          errorMessage: "configure sandboxPolicyExecBindingSlots through nodeAgent.sandboxPolicy, not nodeAgent.config.extra.sandboxPolicyExecBindingSlots"
 
   - it: refuses a negative maxOwners
     set:

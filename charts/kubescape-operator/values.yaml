@@ -3,7 +3,7 @@
 # Marks these defaults as belonging to this chart, so an upgrade with --reuse-values fails with instructions.
 # Not a setting. The key must match appVersion in Chart.yaml: replace it when that changes.
 chartDefaults:
-  "1.43.0": true
+  "1.44.0": true
 
 # -- Overrides the name of the helm chart
 nameOverride: ""
@@ -437,7 +437,7 @@ global:
   # synchronizer and the operator accept only callers presenting a
   # service-account token (TokenReview) authorized by RBAC
   # (SubjectAccessReview). Enforced by the images this chart pins (operator
-  # v0.2.307, kubescape v4.0.23, kubevuln v0.3.615, synchronizer v0.0.205,
+  # v0.2.342, kubescape v4.0.23, kubevuln v0.3.615, synchronizer v0.0.205,
   # node-agent v0.3.310 and later). Use images containing this support when overriding tags.
   # Set enabled: false to turn the check off
   # on every server. The chart also turns it off on its
@@ -549,7 +549,7 @@ operator:
   image:
     # -- source code: https://github.com/kubescape/operator
     repository: quay.io/kubescape/operator
-    tag: v0.2.307
+    tag: v0.2.342
     pullPolicy: IfNotPresent
 
   nodeSelector:
@@ -641,10 +641,10 @@ operator:
       #      assertion — the chart cannot verify an unreleased feature), and
       #   2. point operator.image.tag at a build from kubescape/operator#522 (or a
       #      later release that includes it). Every released version up to and
-      #      including v0.2.307 is verified NOT to read the variable, so any such
+      #      including v0.2.342 is verified NOT to read the variable, so any such
       #      released tag is rejected even when this flag is true; use a custom/dev
       #      tag or a release newer than that boundary. A digest pin is written
-      #      into the tag (v0.2.308@sha256:<64 lowercase hex>); the tag before "@"
+      #      into the tag (v0.2.343@sha256:<64 lowercase hex>); the tag before "@"
       #      is checked the same way, and a malformed digest is rejected.
       operatorSupportsClientCA: false
 
@@ -660,6 +660,10 @@ operator:
   env: []
 
   podScanGuardTime: "1h"
+
+  # Minimum time between relevancy scans of the same ContainerProfile while its
+  # status and completion are unchanged; "0" scans on every profile update
+  containerProfileRescanInterval: "1h"
 
   # Additional volumes to be mounted on the websocket
   volumes: []
@@ -723,6 +727,7 @@ kubevuln:
   service:
     type: ClusterIP
     port: 8080
+    # -- Numeric container port. The binary listens on 8080.
     targetPort: 8080
     protocol: TCP
     annotations: {}
@@ -831,7 +836,7 @@ storage:
   image:
     # -- source code: https://github.com/kubescape/storage
     repository: quay.io/kubescape/storage
-    tag: v0.0.451
+    tag: v0.0.470
     pullPolicy: IfNotPresent
 
   nodeSelector:
@@ -879,7 +884,7 @@ storage:
   containerProfileSqliteBackend: false
   # -- At storage start, log what the ContainerProfile migration to the SQLite backend would do, without writing anything. Cannot be combined with `containerProfileSqliteBackend`
   containerProfileMigrationDryRun: false
-  # -- With `containerProfileSqliteBackend` or `containerProfileMigrationDryRun` on, storage runs the migration before it serves `/livez`. This startup probe gives it up to `periodSeconds` x `failureThreshold` seconds (10 minutes by default) before the liveness probe can restart it
+  # -- Storage opens its database and runs its startup migrations before it serves `/livez`, on every start. This startup probe gives it up to `periodSeconds` x `failureThreshold` seconds (10 minutes by default) before the liveness probe can restart it
   containerProfileMigrationStartupProbe:
     periodSeconds: 10
     failureThreshold: 60
@@ -1047,7 +1052,7 @@ sandboxGateway:
     image:
       # -- source code: https://github.com/kubescape/sandbox-gateway
       repository: quay.io/kubescape/sandbox-gateway-node-controller
-      tag: v0.1.0
+      tag: v0.2.0
       pullPolicy: IfNotPresent
     resources:
       requests:
@@ -1060,7 +1065,7 @@ sandboxGateway:
     image:
       # -- source code: https://github.com/kubescape/sandbox-gateway
       repository: quay.io/kubescape/sandbox-gateway-processor
-      tag: v0.1.0
+      tag: v0.2.0
       pullPolicy: IfNotPresent
     # Whether this processor takes -listener-port and -ports-file (its listener port, part of node-agent's 20-byte conns
     # key). Unset: on only for a release newer than v0.1.0 from the default repository. A mirror or dev build of a
@@ -1081,7 +1086,7 @@ sandboxGateway:
     image:
       repository: quay.io/kubescape/sandbox-gateway-drainctl
       # The tag before "@" is the version the chart checks; pin a digest only to a build of that version.
-      tag: v0.1.0
+      tag: v0.2.0
       pullPolicy: IfNotPresent
     # Whether this drainctl takes -active and -listener-port for the shared-port readiness check (turning the handoff
     # off). Unset: on only for a release newer than v0.1.0 from the default repository (a -suffix or @digest dropped).
@@ -1127,9 +1132,13 @@ nodeAgent:
   # - writes the sandboxPolicy* keys below into the node-agent config;
   # - grants node-agent the SandboxPolicy RBAC (read SandboxPolicy,
   #   ClusterSandboxPolicy and SandboxPolicyClasses; create SandboxPolicyNodeStatus
-  #   and update its status).
-  # node-agent sandbox policy requires mountPropagation: HostToContainer on
-  # /host and /run, which the node-agent volumeMounts set by default.
+  #   and update its status; list and delete SandboxPolicyNodeStatus reports
+  #   and use the kubescape-sandbox-nodestatus-gc Lease for leader election,
+  #   so that one elected node-agent deletes the reports of removed nodes);
+  # - sets mountPropagation: HostToContainer on the node-agent /host,
+  #   /var/lib/kubelet, /run and /var volumeMounts by default (unless
+  #   mountPropagation or recursiveReadOnly is set); node-agent sandbox policy
+  #   requires HostToContainer on /host and /run and fails closed without it.
   # Requires the SandboxPolicy CRDs (templates/sandbox-policy-crds/) and a
   # node-agent release with kubescape/node-agent#1054 (exec); the privilege,
   # network and file sections need kubescape/node-agent#1067 (older releases
@@ -1381,6 +1390,13 @@ nodeAgent:
     # node-agent's default (IG's legacy owner hard cap); node-agent refuses a
     # value above that cap.
     maxOwners: 0
+    # Exec binding slots the shared exec engine loads per node
+    # (sandboxPolicyExecBindingSlots), from 1 to 32. At most that many containers
+    # per node are exec-enforced; the next one is refused. Fewer slots lock less
+    # kernel memory (about 2 MiB plus 2.4 MiB per slot, about 78 MiB at 32). 0
+    # keeps node-agent's default of 32. Read at start: a change restarts
+    # node-agent. Needs node-agent v0.3.570 or later.
+    execBindingSlots: 0
     # Exec restart fence and its uninstall lift (off by default). Every
     # node-agent image from v0.3.395 carries the fence for amd64 and arm64,
     # dormant unless this is enabled. When enabled, the chart renders:
@@ -1494,7 +1510,7 @@ nodeAgent:
   image:
     # -- source code: https://github.com/kubescape/node-agent
     repository: quay.io/kubescape/node-agent
-    tag: v0.3.474
+    tag: v0.3.569
     pullPolicy: IfNotPresent
 
   # Rolling update of the node-agent DaemonSets (the single DaemonSet, the
@@ -1956,6 +1972,7 @@ prometheusExporter:
 
   service:
     port: 8080
+    # -- Numeric container port. The binary listens on 8080.
     targetPort: 8080
     protocol: TCP
 

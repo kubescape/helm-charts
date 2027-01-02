@@ -109,3 +109,45 @@ tests:
           value: HostToContainer
       - notExists:
           path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.name == "custom-modules")].mountPropagation
+
+  - it: preserves unset mountPropagation on recursiveReadOnly mounts across all four paths
+    template: node-agent/daemonset.yaml
+    capabilities:
+      apiVersions:
+        - batch/v1
+    set:
+      unittest: true
+      clusterName: kind-kind
+      nodeAgent.volumeMounts:
+        - name: host
+          mountPath: /host
+          readOnly: true
+          recursiveReadOnly: Enabled
+        - name: kubeletdir
+          mountPath: /var/lib/kubelet
+          readOnly: true
+          recursiveReadOnly: IfPossible
+        - name: run
+          mountPath: /run
+          readOnly: true
+          recursiveReadOnly: Enabled
+        - name: var
+          mountPath: /var
+          readOnly: true
+          recursiveReadOnly: IfPossible
+        - name: var-disabled
+          mountPath: /var
+          readOnly: true
+          recursiveReadOnly: Disabled
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.name == "host")].mountPropagation
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.name == "kubeletdir")].mountPropagation
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.name == "run")].mountPropagation
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.name == "var")].mountPropagation
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "node-agent")].volumeMounts[?(@.name == "var-disabled")].mountPropagation
+          value: HostToContainer

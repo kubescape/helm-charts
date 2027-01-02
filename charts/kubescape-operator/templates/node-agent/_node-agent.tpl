@@ -186,12 +186,15 @@ Parameters:
 {{- end }}
 {{- /*
 Host-path mounts default to HostToContainer so host unmounts propagate into
-node-agent; a user-set mountPropagation always wins.
+node-agent; a user-set mountPropagation always wins, and recursiveReadOnly
+mounts (other than Disabled) keep propagation unset because Kubernetes
+rejects HostToContainer alongside recursiveReadOnly.
 */}}
 {{- range $mounts := list (.Values.volumeMounts | default list) (.Values.nodeAgent.volumeMounts | default list) }}
 {{- range $mounts }}
 {{- $mount := . }}
-{{- if and (has $mount.mountPath (list "/host" "/var/lib/kubelet" "/run" "/var")) (not $mount.mountPropagation) }}
+{{- $rro := $mount.recursiveReadOnly | default "" }}
+{{- if and (has $mount.mountPath (list "/host" "/var/lib/kubelet" "/run" "/var")) (not $mount.mountPropagation) (or (not $rro) (eq $rro "Disabled")) }}
 {{- /* merge keeps existing keys: a user-set mountPropagation always wins */ -}}
 {{- $mount = merge (dict "mountPropagation" "HostToContainer") $mount }}
 {{- end }}
