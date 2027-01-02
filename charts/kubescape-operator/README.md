@@ -171,6 +171,17 @@ kubectl apply --server-side --force-conflicts -f /tmp/kubescape-operator/crds/
 Then run the usual `helm upgrade`. Applying the CRDs is safe to repeat and does not touch existing
 custom resources.
 
+> **Runtime rule detections.** Before publishing rules with
+> `spec.rules[].detections`, update `crds/rules.crd.yaml` on existing clusters.
+> Older schemas can silently remove the declarations. The agent validates
+> event types, operators and field names when loading a rule. Enable detection
+> windows on compatible agents before deploying these rules.
+>
+> To check a test cluster, download the
+> [verification script](https://github.com/kubescape/helm-charts/blob/main/scripts/rules-crd/verify-detections.py)
+> and run `python3 verify-detections.py --kubeconfig <path>` from the directory
+> containing the script. It uses server-side dry runs and creates no rules.
+
 > **`capabilities.riskAcceptance`:** the `SecurityException` and `ClusterSecurityException` schemas
 grew per-vulnerability `expiresAt`, `actionStatement`, `response`, `subcomponents`, and the `affected`
 status. Clusters that installed the chart before that change need the apply above, otherwise those
