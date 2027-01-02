@@ -1,0 +1,69 @@
+suite: synchronizer RBAC mode
+templates:
+  - synchronizer/clusterrole.yaml
+  - synchronizer/role.yaml
+set:
+  unittest: true
+  clusterName: kind-kind
+  server: fixture.invalid
+  account: synthetic-account
+  accessKey: synthetic-access-key
+  capabilities:
+    apiVersions:
+      - batch/v1
+tests:
+  - it: preserves the default cluster role write permissions
+    template: synchronizer/clusterrole.yaml
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["spdx.softwarecomposition.kubescape.io"]
+            resources: ["knownservers"]
+            verbs: ["get", "watch", "list", "create", "update", "patch", "delete"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["kubescape.io"]
+            resources: ["operatorcommands", "rules"]
+            verbs: ["get", "watch", "list", "create", "update", "patch", "delete"]
+
+  - it: preserves the default namespaced role write permissions
+    template: synchronizer/role.yaml
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["configmaps"]
+            verbs: ["create", "get", "update", "watch", "list", "patch", "delete"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["cronjobs"]
+            verbs: ["create", "get", "update", "watch", "list", "patch", "delete"]
+
+  - it: removes write verbs from every cluster role rule when enabled
+    template: synchronizer/clusterrole.yaml
+    set:
+      synchronizer.readOnlyRBAC: true
+      capabilities:
+        apiVersions:
+          - batch/v1
+        sandboxPolicy: enable
+        manageWorkloads: enable
+        syncSBOM: enable
+        syncVulnerabilities: enable
+        syncConfigurationScanSummaries: enable
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'verbs:.*"(create|update|patch|delete)"'
+
+  - it: removes write verbs from every namespaced role rule when enabled
+    template: synchronizer/role.yaml
+    set:
+      synchronizer.readOnlyRBAC: true
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'verbs:.*"(create|update|patch|delete)"'

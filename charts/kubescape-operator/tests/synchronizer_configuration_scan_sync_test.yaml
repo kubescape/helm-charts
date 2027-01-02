@@ -1,0 +1,52 @@
+suite: synchronizer configuration scan summary sync (capabilities.syncConfigurationScanSummaries)
+capabilities:
+  apiVersions:
+    - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  server: fixture.invalid
+  account: synthetic-account
+  accessKey: synthetic-access-key
+tests:
+  - it: has no configuration scan summary sync entry by default
+    template: synchronizer/configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: '"resource": "workloadconfigurationscansummaries"'
+
+  - it: adds a copy entry for workload configuration scan summaries when enabled
+    template: synchronizer/configmap.yaml
+    set:
+      capabilities:
+        syncConfigurationScanSummaries: enable
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"group": "spdx.softwarecomposition.kubescape.io",\s*"version": "v1beta1",\s*"resource": "workloadconfigurationscansummaries",\s*"strategy": "copy"'
+
+  - it: grants no configuration scan summary RBAC by default
+    template: synchronizer/clusterrole.yaml
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["spdx.softwarecomposition.kubescape.io"]
+            resources: ["workloadconfigurationscansummaries"]
+            verbs: ["get", "watch", "list"]
+
+  - it: grants only read access to workload configuration scan summaries when enabled
+    template: synchronizer/clusterrole.yaml
+    set:
+      capabilities:
+        syncConfigurationScanSummaries: enable
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["spdx.softwarecomposition.kubescape.io"]
+            resources: ["workloadconfigurationscansummaries"]
+            verbs: ["get", "watch", "list"]

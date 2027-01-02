@@ -1,0 +1,130 @@
+suite: synchronizer kind restriction (synchronizer.includeKinds, synchronizer.excludeKinds)
+capabilities:
+  apiVersions:
+    - batch/v1
+set:
+  unittest: true
+  clusterName: kind-kind
+  server: fixture.invalid
+  account: synthetic-account
+  accessKey: synthetic-access-key
+templates:
+  - synchronizer/configmap.yaml
+tests:
+  - it: sends every kind by default
+    asserts:
+      - hasDocuments:
+          count: 1
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"resource": "configmaps"'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"resource": "clusterroles"'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"resource": "nodeprofiles"'
+
+  - it: keeps only the included kinds, in both lists
+    set:
+      capabilities:
+        syncVulnerabilities: enable
+      synchronizer:
+        includeKinds: [vulnerabilitymanifestsummaries]
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"inCluster": \{\s*"excludeNamespaces": "[^"]*",\s*"resources": \[\s*\{\s*"group": "spdx.softwarecomposition.kubescape.io",\s*"resource": "vulnerabilitymanifestsummaries",\s*"strategy": "copy",\s*"version": "v1beta1"\s*\}\s*\]'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"httpEndpoint": \{\s*"resources": \[\],\s*"serverPort": "8089"'
+
+  - it: applies the included kinds to what node-agent posts
+    set:
+      synchronizer:
+        includeKinds: [nodeprofiles, configmaps]
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"inCluster": \{\s*"excludeNamespaces": "[^"]*",\s*"resources": \[\s*\{\s*"group": "",\s*"resource": "configmaps",\s*"strategy": "patch",\s*"version": "v1"\s*\}\s*\]'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"httpEndpoint": \{\s*"resources": \[\s*\{\s*"group": "kubescape.io",\s*"resource": "nodeprofiles",\s*"strategy": "copy",\s*"version": "v1"\s*\}\s*\],'
+
+  - it: removes the excluded kinds and keeps the others
+    set:
+      synchronizer:
+        excludeKinds: [configmaps, clusterroles, clusterrolebindings, runtimealerts]
+    asserts:
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: '"resource": "(configmaps|clusterroles|clusterrolebindings|runtimealerts)"'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"group": "rbac.authorization.k8s.io",\s*"resource": "roles",'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"group": "",\s*"resource": "pods",'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"group": "kubescape.io",\s*"resource": "nodeprofiles",'
+
+  - it: tells two groups with the same resource apart by resource.group
+    set:
+      synchronizer:
+        excludeKinds: [networkpolicies.projectcalico.org]
+    asserts:
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: '"group": "projectcalico.org",\s*"resource": "networkpolicies"'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"group": "networking.k8s.io",\s*"resource": "networkpolicies"'
+
+  - it: removes a resource from every group when only the resource is named
+    set:
+      synchronizer:
+        excludeKinds: [networkpolicies]
+    asserts:
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: '"resource": "networkpolicies"'
+
+  - it: lets includeKinds take precedence over excludeKinds
+    set:
+      synchronizer:
+        includeKinds: [pods]
+        excludeKinds: [pods, services]
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"inCluster": \{\s*"excludeNamespaces": "[^"]*",\s*"resources": \[\s*\{\s*"group": "",\s*"resource": "pods",\s*"strategy": "patch",\s*"version": "v1"\s*\}\s*\]'
+
+  - it: fails when the filters leave no kind to send
+    set:
+      synchronizer:
+        includeKinds: [vulnerabilitymanifestsummaries]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'leave the synchronizer no kind to send .*capabilities.syncVulnerabilities=enable'
+
+  - it: fails when every kind is excluded
+    set:
+      synchronizer:
+        excludeKinds: [nonexistent]
+        includeKinds: [nonexistent]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'leave the synchronizer no kind to send'
+
+  - it: renders when only one list is left empty
+    set:
+      synchronizer:
+        includeKinds: [nodeprofiles]
+    asserts:
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"inCluster": \{\s*"excludeNamespaces": "[^"]*",\s*"resources": \[\]'
+      - matchRegex:
+          path: data["config.json"]
+          pattern: '"httpEndpoint": \{\s*"resources": \[\s*\{\s*"group": "kubescape.io",\s*"resource": "nodeprofiles",'

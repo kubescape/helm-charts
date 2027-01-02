@@ -161,6 +161,16 @@ Usage:
 {{- printf "%dMiB" (divf $bytes 0x1p20 | floor | int64) -}}
 {{- end }}
 
+{{/* Backend API URL: a bare .Values.server means HTTPS, a value with a scheme is used as given. */}}
+{{- define "kubescape-operator.apiUrl" -}}
+{{- $server := .Values.server | toString | trimSuffix "/" -}}
+{{- if contains "://" $server -}}
+{{- $server -}}
+{{- else -}}
+{{- printf "https://%s" $server -}}
+{{- end -}}
+{{- end }}
+
 {{/*
 kubevuln.ephemeralVolume renders a generic ephemeral volume source from a
 {storageClassName, accessModes, size, annotations} block
