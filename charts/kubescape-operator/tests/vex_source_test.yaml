@@ -1,0 +1,113 @@
+suite: External VEX subscriptions
+templates:
+  - configs/cloudapi-configmap.yaml
+  - configs/components-configmap.yaml
+  - kubevuln/role.yaml
+  - operator/role.yaml
+  - unittest/vex-source-url.yaml
+set:
+  unittest: true
+  clusterName: kind-kind
+tests:
+  - it: leaves ingestion off by default
+    asserts:
+      - notMatchRegex:
+          path: data.clusterData
+          pattern: '"vexSourceController"'
+        template: configs/cloudapi-configmap.yaml
+      - notExists:
+          path: rules[?(@.resources[0] == "vexsources")]
+        template: operator/role.yaml
+      - notExists:
+          path: rules[?(@.resources[0] == "vexsources")]
+        template: kubevuln/role.yaml
+      - notExists:
+          path: rules[?(@.resources[0] == "vexsources/status")]
+        template: kubevuln/role.yaml
+  - it: limits subscription reads and status writes to the installation namespace
+    set:
+      capabilities.vexSources: enable
+      ksNamespace: scanner
+    asserts:
+      - matchRegex:
+          path: data.clusterData
+          pattern: '"scanEmbeddedSBOMs": (true|false),\s*"vexSourceController": true,\s*"vexGeneration"'
+        template: configs/cloudapi-configmap.yaml
+      - matchRegex:
+          path: data.capabilities
+          pattern: '"vexSources":"enable"'
+        template: configs/components-configmap.yaml
+      - equal:
+          path: metadata.namespace
+          value: scanner
+        template: operator/role.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: [kubescape.io]
+            resources: [vexsources]
+            verbs: [list, watch]
+        template: operator/role.yaml
+      - notExists:
+          path: rules[?(@.resources[0] == "vexsources/status")]
+        template: operator/role.yaml
+      - equal:
+          path: metadata.namespace
+          value: scanner
+        template: kubevuln/role.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: [kubescape.io]
+            resources: [vexsources]
+            verbs: [get, list, watch]
+        template: kubevuln/role.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: [kubescape.io]
+            resources: [vexsources/status]
+            verbs: [update]
+        template: kubevuln/role.yaml
+  - it: rejects subscriptions without storage
+    set:
+      capabilities.vexSources: enable
+      storage.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: capabilities.vexSources requires capabilities.vulnerabilityScan=enable and storage.enabled=true
+        template: configs/cloudapi-configmap.yaml
+  - it: rejects subscriptions without vulnerability scanning
+    set:
+      capabilities.vexSources: enable
+      capabilities.vulnerabilityScan: disable
+    asserts:
+      - failedTemplate:
+          errorMessage: capabilities.vexSources requires capabilities.vulnerabilityScan=enable and storage.enabled=true
+        template: configs/cloudapi-configmap.yaml
+  - it: rejects subscriptions without the operator that schedules rescans
+    set:
+      capabilities.vexSources: enable
+      capabilities.operator: disable
+    asserts:
+      - failedTemplate:
+          errorMessage: capabilities.vexSources requires capabilities.operator=enable for image rescans
+        template: configs/cloudapi-configmap.yaml
+  - it: accepts HTTPS queries with or without a path and rejects userinfo and fragments
+    set:
+      unittestHarness.vexSourceURLs:
+        query: https://vendor.example.com?document=openvex
+        path: https://vendor.example.com/doc?format=csaf
+        http: http://vendor.example.com?document=openvex
+        userinfo: https://user@vendor.example.com?document=openvex
+        fragment: https://vendor.example.com?document=openvex#part
+    asserts:
+      - equal:
+          path: data
+          value:
+            query: "true"
+            path: "true"
+            http: "false"
+            userinfo: "false"
+            fragment: "false"
+        template: unittest/vex-source-url.yaml
