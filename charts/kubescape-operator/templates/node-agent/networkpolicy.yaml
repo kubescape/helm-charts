@@ -43,9 +43,11 @@ spec:
     {{- end }}
     {{- /* config.json ends with nodeAgent.config.extra: an "exporters" object there replaces the whole
     chart-managed one. node-agent does not look at the case of the keys. */}}
+    {{- $exporterPath := "nodeAgent.config" }}
     {{- $exporters := dict "alertmanagerexporterurls" .Values.nodeAgent.config.alertManagerExporterUrls "syslogexporterurl" .Values.nodeAgent.config.syslogExporterURL }}
     {{- range $key, $override := .Values.nodeAgent.config.extra }}
     {{- if eq (lower $key) "exporters" }}
+    {{- $exporterPath = "nodeAgent.config.extra.exporters" }}
     {{- $exporters = dict }}
     {{- range $name, $value := $override }}
     {{- $_ := set $exporters (lower $name) $value }}
@@ -62,7 +64,12 @@ spec:
     {{- /* host:port or http(s)://host[:port][/prefix] */}}
     {{- $defaultPort := ternary "443" "80" (hasPrefix "https://" (lower .)) }}
     {{- $host := regexReplaceAll "[/?#].*$" (regexReplaceAll "^[a-zA-Z]+://" . "") "" }}
-    {{- $alertmanagerPorts = append $alertmanagerPorts (regexFind "[0-9]+$" (regexFind ":[0-9]+$" $host) | default $defaultPort | atoi) }}
+    {{- $rawPort := regexFind ":-?[0-9]+$" $host | trimPrefix ":" | default $defaultPort }}
+    {{- $port := atoi $rawPort }}
+    {{- if or (lt $port 1) (gt $port 65535) }}
+    {{- fail (printf "%s.alertManagerExporterUrls: port %s must be between 1 and 65535" $exporterPath $rawPort) }}
+    {{- end }}
+    {{- $alertmanagerPorts = append $alertmanagerPorts $port }}
     {{- end }}
     {{- with $alertmanagerPorts | uniq }}
     # Alerts to the alertManagerExporterUrls of node-agent. Ports-only, like the
@@ -73,12 +80,17 @@ spec:
           protocol: TCP
         {{- end }}
     {{- end }}
-    {{- with regexFind ":[0-9]+$" ($exporters.syslogexporterurl | default "" | trimSuffix "/") }}
+    {{- with regexFind ":-?[0-9]+$" ($exporters.syslogexporterurl | default "" | trimSuffix "/") }}
+    {{- $rawPort := trimPrefix ":" . }}
+    {{- $port := atoi $rawPort }}
+    {{- if or (lt $port 1) (gt $port 65535) }}
+    {{- fail (printf "%s.syslogExporterURL: port %s must be between 1 and 65535" $exporterPath $rawPort) }}
+    {{- end }}
     # Alerts to the syslogExporterURL of node-agent. SYSLOG_PROTOCOL can select either protocol.
     - ports:
-        - port: {{ trimPrefix ":" . | atoi }}
+        - port: {{ $port }}
           protocol: UDP
-        - port: {{ trimPrefix ":" . | atoi }}
+        - port: {{ $port }}
           protocol: TCP
     {{- end }}
     {{- if .Values.configurations.otelUrl }}
